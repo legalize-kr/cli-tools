@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Callable
 
 import pytest
 from typer.testing import CliRunner
 
+from legalize_cli import local_git
 from legalize_cli.__main__ import app
 from legalize_cli.commands import asof_cmd
 
@@ -71,15 +73,39 @@ def test_law_get_before_the_first_revision_is_not_found(
     assert result.exit_code == 4, result.output
 
 
-def test_law_as_of_needs_no_token_or_quota_flag(
-    cli: Cli, local_repos: LocalRepos, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The clone has two laws; a scan this large is refused on GitHub without a token.
-    monkeypatch.setattr(asof_cmd, "_DEFAULT_SCAN_LIMIT", 1)
+def test_law_as_of_needs_no_token(cli: Cli, local_repos: LocalRepos) -> None:
     payload = cli("laws", "as-of", "--date", "2021-04-01")
     assert [(item["path"], item["resolved_commit_sha"]) for item in payload["items"]] == [
         (LAW_PATH, local_repos.law_v2),
     ]
+
+
+@pytest.mark.parametrize("token", [None, "fake-token"])
+def test_large_law_as_of_scan_of_a_clone_has_to_be_asked_for(
+    cli: Cli, local_repos: LocalRepos, monkeypatch: pytest.MonkeyPatch, token
+) -> None:
+    # The clone has two laws. No quota is at stake, but every law is one
+    # history walk, so a token does not lift the size check either.
+    monkeypatch.setattr(asof_cmd, "_DEFAULT_SCAN_LIMIT", 1)
+    if token is not None:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    walks: list[list[str]] = []
+    run = subprocess.run
+
+    def counting_run(command, **kwargs):
+        if "rev-list" in command:
+            walks.append(command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(local_git.subprocess, "run", counting_run)
+    refused = CliRunner().invoke(app, ["laws", "as-of", "--date", "2021-04-01", "--json", "--no-cache"])
+    assert refused.exit_code == 1, refused.output
+    assert "2 laws in the local clone" in refused.output and "--limit" in refused.output
+    assert walks == []  # refused before the scan started
+
+    for asked in (["--limit", "2"], ["--yes-exhaust-quota"]):
+        payload = cli("laws", "as-of", "--date", "2021-04-01", *asked)
+        assert [item["path"] for item in payload["items"]] == [LAW_PATH]
 
 
 def test_law_diff_between_two_dates(cli: Cli, local_repos: LocalRepos) -> None:

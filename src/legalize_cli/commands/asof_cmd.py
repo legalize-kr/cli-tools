@@ -212,9 +212,19 @@ def _preflight_budget(
     pass --limit or --yes-exhaust-quota, OR (b) remaining quota is insufficient
     for the minimum ``2 × candidates`` request estimate. ``시행일자`` can read
     more candidate frontmatters, so its actual request count may be higher.
+
+    A local clone is held to the size check of (a) alone, token or not.
     """
     if is_local_repo(client, OWNER, LAWS_REPO):
-        return  # a local clone spends no GitHub requests: there is no quota to protect
+        # A local clone spends no GitHub requests, so there is no quota to
+        # protect. Every law is still one history walk, and thousands of them
+        # run for minutes to hours without output: that has to be asked for.
+        if candidates > default_limit and not yes_exhaust and limit is None:
+            raise LegalizeError(
+                f"would scan {candidates} laws in the local clone "
+                f"(default limit is {default_limit}); pass --limit N or --yes-exhaust-quota"
+            )
+        return
     if not token_present and candidates > default_limit and not yes_exhaust and limit is None:
         raise LegalizeError(
             f"would scan {candidates} laws without a token "

@@ -22,6 +22,7 @@ import pytest
 
 from legalize_cli import local_git
 from legalize_cli.cache import DiskCache
+from legalize_cli.commands import asof_cmd
 from legalize_cli.config import LAWS_REPO, ORDINANCES_REPO, OWNER, PRECEDENTS_REPO
 from legalize_cli.github.blobs import get_blob_raw
 from legalize_cli.github.commits import list_commits
@@ -37,6 +38,7 @@ from legalize_cli.search.tree_filter import tree_filter_items
 from legalize_cli.services.limits import RequestBudget
 from legalize_cli.util.errors import (
     AuthError,
+    LegalizeError,
     LocalRepositoryError,
     NotFoundError,
     RequestBudgetExceededError,
@@ -291,6 +293,39 @@ def test_heavy_content_scan_of_a_clone_ignores_the_github_quota(client) -> None:
     assert [(item["path"], item["match_type"]) for item in items] == [
         (LAW_PATH, "body"), ("notes.txt", "body"),
     ]
+
+
+@pytest.mark.parametrize("token_present", [True, False])
+@pytest.mark.parametrize(
+    ("candidates", "limit", "yes_exhaust", "refused"),
+    [
+        (2, None, False, False),  # within the default limit
+        (3, None, False, True),  # one history walk per law: this many has to be asked for
+        (3, 3, False, False),  # --limit asks for it
+        (3, None, True, False),  # and so does --yes-exhaust-quota
+    ],
+)
+def test_as_of_scan_of_a_clone_is_bounded_by_size_not_by_quota(
+    client, token_present, candidates, limit, yes_exhaust, refused
+) -> None:
+    # Left by a request for a dataset that has no clone.
+    client.last_rate_limit = RateLimit(
+        remaining=0, limit=60, reset=datetime.now(timezone.utc), used=60
+    )
+
+    def preflight() -> None:
+        asof_cmd._preflight_budget(
+            client, candidates=candidates, yes_exhaust=yes_exhaust,
+            token_present=token_present, default_limit=2, limit=limit,
+        )
+
+    if not refused:
+        preflight()
+        return
+    with pytest.raises(LegalizeError, match="3 laws in the local clone") as caught:
+        preflight()
+    assert "--limit" in str(caught.value) and "--yes-exhaust-quota" in str(caught.value)
+    assert "GITHUB_TOKEN" not in str(caught.value)  # a token would not make the scan shorter
 
 
 def test_search_pages_come_from_one_grep(client, monkeypatch) -> None:

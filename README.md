@@ -253,9 +253,11 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
   MCP 응답에는 `LOCAL_SNAPSHOT` 경고가 붙습니다. 미러의 이력이 재구성되면
   이 commit이 GitHub에 없어 `source.github_url`이 열리지 않을 수 있습니다.
 - 로컬 응답은 GitHub 요청 한도를 쓰지 않고 디스크 캐시에도 저장하지 않습니다.
-  `laws as-of`와 `search --heavy-content-scan`의 한도 확인(`--yes-exhaust-quota`)도
-  clone에는 적용하지 않습니다. MCP의 도구 호출당 한도(요청 100회, 60초)는 로컬 읽기에도
-  적용됩니다.
+  `laws as-of`와 `search --heavy-content-scan`의 남은 한도 확인도 clone에는 적용하지
+  않습니다. MCP의 도구 호출당 한도(요청 100회, 60초)는 로컬 읽기에도 적용됩니다.
+- `laws as-of`는 대상 법령이 100개를 넘으면 clone을 읽을 때도 토큰 유무와 관계없이
+  `--limit N`이나 `--yes-exhaust-quota`를 요구합니다. 한도는 쓰지 않지만 법령마다 이력을
+  찾기 때문입니다([개정 이력 조회 속도](#개정-이력-조회-속도)).
 
 ### clone 상태별 동작
 
@@ -310,7 +312,8 @@ git commit-graph write --reachable --changed-paths  # 지금 있는 commit의 �
 
 같은 clone에서 두 번째 명령은 약 30초가 걸렸고 7 MB 파일을 만들었으며, 민법의 이력 탐색은
 0.2초로 줄었습니다. `laws as-of`는 대상 법령마다 이력을 찾으므로 필터를 만든 뒤에도 법령
-40개에 약 11초가 걸렸습니다. `--category`나 `--limit`으로 범위를 줄여 실행하세요.
+40개에 약 11초가 걸렸고, 법령 전체(4,935개)는 수십 분이 걸립니다. `--category`나 `--limit`으로
+범위를 줄여 실행하세요.
 
 ## MCP 서버 (LLM/에이전트 통합)
 
