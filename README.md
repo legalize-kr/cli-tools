@@ -267,6 +267,9 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 `LEGALIZE_LOCAL_ROOT`가 없는 디렉터리이거나 그 아래에 저장소 디렉터리가 하나도
 없을 때도 오류입니다. CLI는 종료 코드 1, MCP는 `LOCAL_REPOSITORY_ERROR`로 알립니다.
 
+오류 메시지에는 로컬 경로와 git의 출력을 넣지 않습니다. git이 clone을 읽지 못한 원인은
+그 clone 디렉터리에서 `git log -1`이나 `git fsck`를 실행하면 볼 수 있습니다.
+
 ### 검색
 
 clone이 있는 데이터셋은 토큰 없이 본문을 검색할 수 있습니다. GitHub 코드 검색 대신

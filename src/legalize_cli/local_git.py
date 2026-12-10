@@ -608,10 +608,14 @@ class LocalGitClient(GitHubClient):
                 "git을 실행하지 못했습니다. git 설치와 로컬 저장소 디렉터리를 확인하세요."
             ) from exc
         if proc.returncode not in ok:
+            # git's stderr names the cause, but next to local paths (the clone,
+            # a config file), and this text reaches MCP clients. The message
+            # says how to read it rather than pass it on or guess one cause.
             raise LocalRepositoryError(
                 f"{repo.slug}: 로컬 저장소를 읽지 못했습니다(git {args[0]} 종료 코드 "
-                f"{proc.returncode}). git 저장소인지, clone이 끝났는지, "
-                "partial clone(`--filter`)이 아닌지 확인하세요."
+                f"{proc.returncode}). 원인은 clone 디렉터리에서 `git log -1`이나 `git fsck`를 "
+                "실행하면 git이 알려 줍니다. 흔한 원인은 git 저장소가 아닌 디렉터리, "
+                "끝나지 않은 clone, partial clone(`--filter`)입니다."
             )
         return proc
 

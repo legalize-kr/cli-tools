@@ -788,6 +788,20 @@ def test_directory_that_is_not_a_repository_fails(make_repo, tmp_path) -> None:
             assert str(tmp_path) not in str(caught.value)
 
 
+def test_unreadable_clone_says_how_to_see_what_git_reports(make_repo, tmp_path) -> None:
+    repo = make_repo(LAWS_REPO)
+    repo.commit({"a.md": "one\n"}, date="2020-01-01T12:00:00+09:00")
+    with (repo.path / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write("this is not a config line [[[\n")
+    with _local(repo.path.parent) as client, pytest.raises(LocalRepositoryError) as caught:
+        get_file_raw(client, OWNER, LAWS_REPO, "a.md")
+    message = str(caught.value)
+    # git's own words name the cause next to a local path, so they are not
+    # passed on. The message says how to read them instead of guessing a cause.
+    assert "git log -1" in message and "git fsck" in message
+    assert "bad config" not in message and str(tmp_path) not in message
+
+
 def test_missing_git_is_reported(client, monkeypatch) -> None:
     monkeypatch.setenv("PATH", "")
     with pytest.raises(LocalRepositoryError, match="git을 실행하지 못했습니다"):
