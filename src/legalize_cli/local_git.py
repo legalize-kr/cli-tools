@@ -193,7 +193,7 @@ class LocalGitClient(GitHubClient):
             cache=cache,
             budget=budget,
         )
-        self._local_root = Path(local_root).expanduser()
+        self._local_root = _expanded(Path(local_root))
         self._local_timeout = local_timeout
         self._local_repos: dict[str, Optional[_LocalRepo]] = {}
         self._local_root_checked = False
@@ -303,6 +303,14 @@ class LocalGitClient(GitHubClient):
     def _check_root(self) -> None:
         if self._local_root_checked:
             return
+        if not self._local_root.is_absolute():
+            # It would name another directory from every working directory,
+            # and an MCP host picks that directory, not the user. No message
+            # shows a path, so nothing would say which one had been read.
+            raise LocalRepositoryError(
+                f"{LOCAL_ROOT_ENV}는 절대 경로로 지정하세요. "
+                "상대 경로는 실행한 디렉터리에 따라 다른 곳을 가리킵니다."
+            )
         if not self._local_root.is_dir():
             raise LocalRepositoryError(f"{LOCAL_ROOT_ENV}가 가리키는 디렉터리를 찾을 수 없습니다.")
         if not any(self._clone_dir(name) for name in _LOCAL_REPOS):
@@ -650,6 +658,14 @@ def is_local_repo(client: object, owner: str, repo: str) -> bool:
 
 
 # ---- parsing --------------------------------------------------------------
+
+
+def _expanded(path: Path) -> Path:
+    """Expand a leading ``~``. A ``~user`` that names nobody stays as written."""
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
 
 
 def _unsupported(repo: _LocalRepo, what: str) -> NoReturn:

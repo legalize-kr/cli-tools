@@ -778,6 +778,34 @@ def test_misconfigured_root_fails_without_echoing_the_path(tmp_path) -> None:
         assert str(tmp_path) not in str(caught.value)
 
 
+def test_relative_root_is_refused(local_repos, monkeypatch) -> None:
+    # A relative value names another directory from every working directory,
+    # and no message says which one was read. Here it would have been the clones.
+    monkeypatch.chdir(local_repos.root.parent)
+    relative = Path(local_repos.root.name)
+    assert (relative / LAWS_REPO).is_dir()
+    with _local(relative) as client, pytest.raises(LocalRepositoryError, match="절대 경로") as caught:
+        get_file_raw(client, OWNER, LAWS_REPO, LAW_PATH)
+    assert "LEGALIZE_LOCAL_ROOT" in str(caught.value)
+
+
+def test_root_may_start_at_the_home_directory(local_repos, monkeypatch) -> None:
+    # An MCP host passes `env` values as written: no shell expands the `~`.
+    home = str(local_repos.root.parent)
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", f"~/{local_repos.root.name}")
+    with build_client(token="", token_source="none") as client:
+        assert get_file_raw(client, OWNER, LAWS_REPO, LAW_PATH).decode("utf-8") == LAW_V2
+
+
+def test_root_under_an_unknown_home_is_a_clean_error(monkeypatch) -> None:
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", "~legalize-no-such-user/data")
+    with build_client(token="", token_source="none") as client:
+        with pytest.raises(LocalRepositoryError):
+            resolve_default_branch_head(client, OWNER, LAWS_REPO)
+
+
 def test_directory_that_is_not_a_repository_fails(make_repo, tmp_path) -> None:
     make_repo(PRECEDENTS_REPO)  # initialized, but no commit yet
     (tmp_path / "root" / LAWS_REPO).mkdir()

@@ -67,12 +67,14 @@ def resolve_local_root() -> Optional[Path]:
     """Return the local clone root from ``$LEGALIZE_LOCAL_ROOT``, if set.
 
     Read at call time so a long-lived process and tests see the current
-    environment. ``None`` means every request goes to the GitHub API.
+    environment. ``None`` means every request goes to the GitHub API. The
+    value is returned as written: the client expands a leading ``~`` and
+    refuses a path that is not absolute.
     """
     raw = os.environ.get(LOCAL_ROOT_ENV)
     if not raw:
         return None
-    return Path(raw).expanduser()
+    return Path(raw)
 
 
 #: GitHub REST API root.

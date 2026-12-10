@@ -255,6 +255,15 @@ def test_missing_root_is_reported_without_the_path(local_root, tmp_path, monkeyp
     assert str(tmp_path) not in _text(result)
 
 
+@pytest.mark.parametrize("root", ["relative/data", "~legalize-no-such-user/data"])
+def test_root_that_is_not_an_absolute_path_is_reported(local_root, monkeypatch, root) -> None:
+    # The host starts the server from a directory the user does not choose.
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", root)
+    error = _error(_call("laws_list", {}))
+    assert (error["code"], error["retryable"]) == ("LOCAL_REPOSITORY_ERROR", False)
+    assert "절대 경로" in error["message"]
+
+
 def test_default_context_counts_local_requests(local_root) -> None:
     with context_module.default_context_factory() as context:
         list_laws(context, LawListRequest())

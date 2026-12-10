@@ -213,6 +213,8 @@ legalize laws article 민법 제750조 --json
 - git 객체만 읽으므로 working tree가 없어도 됩니다. `git clone --bare`가 만드는
   `legalize-kr.git` 같은 이름도 읽습니다. 두 이름이 모두 있으면 `legalize-kr`을 읽습니다.
 - 다른 위치에 있는 clone은 심볼릭 링크로 연결하면 됩니다.
+- `LEGALIZE_LOCAL_ROOT`는 절대 경로로 지정합니다. `~`로 시작하면 홈 디렉터리로 풉니다.
+  상대 경로는 실행한 디렉터리에 따라 다른 곳을 가리키므로 오류입니다.
 - `git`이 `PATH`에 있어야 합니다.
 
 MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경로를 받지 않습니다.
@@ -264,8 +266,8 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 | partial clone (`--filter`) | 로컬에 없는 객체가 필요하면 오류를 냅니다. git 2.45 이상에서는 원격에서 받아 오지 않습니다. 필터 없이 clone하세요. |
 | git 저장소가 아니거나 clone이 끝나지 않은 디렉터리, 대상이 없는 심볼릭 링크 | 오류를 냅니다. GitHub API로 넘어가지 않습니다. |
 
-`LEGALIZE_LOCAL_ROOT`가 없는 디렉터리이거나 그 아래에 저장소 디렉터리가 하나도
-없을 때도 오류입니다. CLI는 종료 코드 1, MCP는 `LOCAL_REPOSITORY_ERROR`로 알립니다.
+`LEGALIZE_LOCAL_ROOT`가 상대 경로이거나 없는 디렉터리이거나 그 아래에 저장소 디렉터리가
+하나도 없을 때도 오류입니다. CLI는 종료 코드 1, MCP는 `LOCAL_REPOSITORY_ERROR`로 알립니다.
 
 오류 메시지에는 로컬 경로와 git의 출력을 넣지 않습니다. git이 clone을 읽지 못한 원인은
 그 clone 디렉터리에서 `git log -1`이나 `git fsck`를 실행하면 볼 수 있습니다.
