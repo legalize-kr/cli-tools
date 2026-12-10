@@ -10,9 +10,9 @@ from ..github.refs import resolve_default_branch_head
 from ..local_git import is_local_repo
 from ..search.code_search import code_search_detailed
 from ..search.tree_filter import tree_filter_items
-from ..util.errors import AuthError, LegalizeError, ParserError
+from ..util.errors import AuthError, LegalizeError, LocalRepositoryError, ParserError
 from .context import ServiceContext
-from .sources import make_source
+from .sources import local_snapshot_warnings, make_source
 
 DATASETS: tuple[tuple[Dataset, str], ...] = (
     ("laws", LAWS_REPO),
@@ -33,6 +33,8 @@ def _error_code(exc: Exception) -> str:
         return "RATE_LIMITED"
     if isinstance(exc, RequestBudgetExceededError):
         return "REQUEST_BUDGET_EXCEEDED"
+    if isinstance(exc, LocalRepositoryError):
+        return "LOCAL_REPOSITORY_ERROR"
     if isinstance(exc, httpx.TimeoutException):
         return "UPSTREAM_TIMEOUT"
     if isinstance(exc, httpx.HTTPStatusError):
@@ -121,7 +123,9 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     status="ok", total_matches=detail.total_count,
                     has_more=has_more, error_code=None,
                 ))
-                if not local:
+                if local:
+                    warnings.extend(local_snapshot_warnings(context.client, dataset, repo))
+                else:
                     warnings.append(Warning(
                         code="SEARCH_INDEX_NOT_SNAPSHOT",
                         message="GitHub code 검색 인덱스와 특정 저장소 commit의 일치를 보장하지 않습니다.",
@@ -129,7 +133,8 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     ))
                 continue
             except (LegalizeError, httpx.HTTPError) as exc:
-                if request.strategy == "code":
+                # A clone that cannot be read has no path search to fall back to.
+                if request.strategy == "code" or isinstance(exc, LocalRepositoryError):
                     errors.append(exc)
                     outcomes.append(SearchDatasetOutcome(
                         dataset=dataset, actual_strategy="none", searched_fields=[],
@@ -170,6 +175,7 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                 message="저장소 경로만 검색했으며 문서 본문은 검색하지 않았습니다.",
                 dataset=dataset,
             ))
+            warnings.extend(local_snapshot_warnings(context.client, dataset, repo))
         except (LegalizeError, httpx.HTTPError) as exc:
             errors.append(exc)
             outcomes.append(SearchDatasetOutcome(
@@ -180,6 +186,10 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
     successes = [outcome for outcome in outcomes if outcome.status != "error"]
     if not successes:
         if errors:
+            # A clone that cannot be read is not an outage that a retry gets past.
+            for error in errors:
+                if isinstance(error, LocalRepositoryError):
+                    raise error
             if len({_error_code(error) for error in errors}) > 1:
                 raise httpx.ConnectError("서로 다른 데이터셋의 검색 오류")
             raise errors[0]
