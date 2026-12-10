@@ -7,6 +7,7 @@ from legalize_cli.util.errors import (
     AuthError,
     ForcePushError,
     LegalizeError,
+    LocalRepositoryError,
     NotFoundError,
     OfflineError,
     ParserError,
@@ -23,6 +24,7 @@ def test_all_subclasses_inherit_from_base() -> None:
         AuthError,
         OfflineError,
         ParserError,
+        LocalRepositoryError,
     ):
         assert issubclass(cls, LegalizeError)
 
@@ -52,6 +54,8 @@ def test_exit_code_values_are_stable() -> None:
     assert AuthError.exit_code == 8
     assert OfflineError.exit_code == 9
     assert ParserError.exit_code == 10
+    # No code of its own: a broken local clone is a general failure.
+    assert LocalRepositoryError.exit_code == 1
 
 
 def test_all_codes_in_range_1_to_10() -> None:

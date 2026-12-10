@@ -1,0 +1,220 @@
+"""Integration tests for the CLI reading local clones via ``LEGALIZE_LOCAL_ROOT``.
+
+The commands run through the real ``make_client`` so the environment variable
+decides the backend. ``httpx_mock`` fails any request that was not registered,
+which proves a local command never reaches GitHub.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Callable
+
+import pytest
+from typer.testing import CliRunner
+
+from legalize_cli.__main__ import app
+from legalize_cli.commands import asof_cmd
+
+from ..conftest import (
+    ADMRULE_PATH,
+    LAW_PATH,
+    ORDINANCE_PATH,
+    ORDINANCE_TEXT,
+    OTHER_LAW_PATH,
+    PRECEDENT_PATH,
+    LocalRepos,
+)
+
+Cli = Callable[..., dict]
+
+
+@pytest.fixture
+def cli(monkeypatch: pytest.MonkeyPatch, local_repos: LocalRepos, httpx_mock) -> Cli:
+    """Run ``legalize <args> --json`` against the local root and return the payload."""
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(local_repos.root))
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("LEGALIZE_GITHUB_TOKEN", raising=False)
+
+    def run(*args: str) -> dict:
+        result = CliRunner().invoke(app, [*args, "--json", "--no-cache"])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    return run
+
+
+def test_law_article_by_promulgation_date(cli: Cli, local_repos: LocalRepos) -> None:
+    payload = cli("laws", "article", "예시법", "1", "--date", "2021-04-01")
+    assert payload["kind"] == "laws.article"
+    assert payload["path"] == LAW_PATH
+    assert payload["resolved_commit_sha"] == local_repos.law_v2
+    assert payload["resolved_commit_date"] == "2021-03-01"
+    assert "새 규정" in payload["content"]
+
+
+def test_law_article_by_enforcement_date(cli: Cli, local_repos: LocalRepos) -> None:
+    # The 2021 revision was promulgated in March but took effect in July.
+    payload = cli("laws", "article", "예시법", "1", "--date", "2021-04-01", "--semantic", "시행일자")
+    assert payload["resolved_commit_sha"] == local_repos.law_v1
+    assert payload["시행일자"] == "2020-01-01"
+    assert "이전 규정" in payload["content"]
+
+
+def test_law_get_before_the_first_revision_is_not_found(
+    monkeypatch: pytest.MonkeyPatch, local_repos: LocalRepos, httpx_mock
+) -> None:
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(local_repos.root))
+    result = CliRunner().invoke(app, ["laws", "get", "예시법", "--date", "2019-01-01", "--json", "--no-cache"])
+    assert result.exit_code == 4, result.output
+
+
+def test_law_as_of_needs_no_token_or_quota_flag(
+    cli: Cli, local_repos: LocalRepos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The clone has two laws; a scan this large is refused on GitHub without a token.
+    monkeypatch.setattr(asof_cmd, "_DEFAULT_SCAN_LIMIT", 1)
+    payload = cli("laws", "as-of", "--date", "2021-04-01")
+    assert [(item["path"], item["resolved_commit_sha"]) for item in payload["items"]] == [
+        (LAW_PATH, local_repos.law_v2),
+    ]
+
+
+def test_law_diff_between_two_dates(cli: Cli, local_repos: LocalRepos) -> None:
+    payload = cli(
+        "laws", "diff", "예시법", "예시법",
+        "--date-a", "2020-06-01", "--date-b", "2021-04-01", "--mode", "article",
+    )
+    assert payload["a"]["resolved_commit_sha"] == local_repos.law_v1
+    assert payload["b"]["resolved_commit_sha"] == local_repos.law_v2
+    assert [(change["article_no"]["조"], change["status"]) for change in payload["changes"]] == [
+        ("1", "modified")
+    ]
+
+
+def test_law_list_comes_from_the_local_tree(cli: Cli) -> None:
+    payload = cli("laws", "list")
+    assert {item["path"] for item in payload["items"]} == {LAW_PATH, OTHER_LAW_PATH}
+
+
+def test_precedent_by_case_number(cli: Cli) -> None:
+    payload = cli("precedents", "get", "2024도10710")
+    assert payload["path"] == PRECEDENT_PATH
+    assert "가상자산사업자 신고 의무" in payload["body"]
+
+
+def test_administrative_rule_by_name(cli: Cli) -> None:
+    payload = cli("admrules", "get", "예시규정")
+    assert payload["path"] == ADMRULE_PATH
+    assert "예시규정 본문" in payload["body"]
+
+
+def test_body_search_needs_no_token(cli: Cli) -> None:
+    payload = cli("search", "손해배상", "--in", "laws")
+    assert payload["strategy_used"] == "code"
+    assert payload["token_used"] is False
+    assert payload["items"] == [{"source": "laws", "path": LAW_PATH, "match_type": "body"}]
+    assert payload["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("scope", "keyword", "path"),
+    [("precedents", "2024도10710", PRECEDENT_PATH), ("admrules", "예시규정", ADMRULE_PATH)],
+)
+def test_path_search_reads_the_local_tree(cli: Cli, scope: str, keyword: str, path: str) -> None:
+    payload = cli("search", keyword, "--in", scope, "--strategy", "tree")
+    assert payload["strategy_used"] == "tree"
+    assert [item["path"] for item in payload["items"]] == [path]
+    assert payload["warnings"] == []
+
+
+def _ordinances_on_github(httpx_mock) -> None:
+    """No ordinance clone exists, so that dataset alone is read from GitHub."""
+    httpx_mock.add_response(
+        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/ordinance-kr/git/trees/HEAD\?.*"),
+        json={"truncated": False, "tree": [
+            {"path": "서울특별시/본청/조례/가상자산조례/본문.md", "type": "blob", "sha": "b" * 40},
+        ]},
+    )
+
+
+def test_auto_search_stays_on_paths_unless_every_dataset_can_be_body_searched(
+    cli: Cli, httpx_mock
+) -> None:
+    # Without a token the ordinances can only be searched by path, so `auto`
+    # does not report a body search that covered three datasets out of four.
+    _ordinances_on_github(httpx_mock)
+    payload = cli("search", "가상자산", "--in", "all")
+    assert payload["strategy_used"] == "tree"
+    assert [(item["source"], item["match_type"]) for item in payload["items"]] == [
+        ("ordinances", "title"),
+    ]
+    assert payload["warnings"] == [
+        "no GITHUB_TOKEN — code-search unavailable for ordinances; using tree strategy"
+    ]
+
+
+def test_explicit_body_search_mixes_local_clones_with_a_remote_dataset(cli: Cli, httpx_mock) -> None:
+    _ordinances_on_github(httpx_mock)
+    payload = cli("search", "가상자산", "--in", "all", "--strategy", "code")
+    assert payload["strategy_used"] == "code"
+    assert {(item["source"], item["match_type"]) for item in payload["items"]} == {
+        ("laws", "body"), ("precedents", "body"), ("ordinances", "title"),
+    }
+    assert payload["warnings"] == [
+        "no GITHUB_TOKEN — code-search unavailable for ordinances; using tree strategy"
+    ]
+
+
+def test_ordinances_are_read_from_their_own_clone(
+    cli: Cli, make_repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo("ordinance-kr")
+    repo.commit({ORDINANCE_PATH: ORDINANCE_TEXT}, date="2024-01-01T12:00:00+09:00")
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(repo.path.parent))
+
+    listed = cli("ordinances", "list", "--jurisdiction", "서울특별시", "--type", "조례")
+    assert [item["path"] for item in listed["items"]] == [ORDINANCE_PATH]
+    fetched = cli(
+        "ordinances", "get", "서울특별시 예시 조례", "--type", "조례", "--jurisdiction", "서울특별시"
+    )
+    assert (fetched["path"], fetched["body"]) == (ORDINANCE_PATH, "\n가상자산 조례 본문\n")
+    found = cli("search", "가상자산", "--in", "ordinances")
+    assert (found["strategy_used"], found["token_used"]) == ("code", False)
+    assert [(item["path"], item["match_type"]) for item in found["items"]] == [(ORDINANCE_PATH, "body")]
+
+
+def test_local_reads_leave_the_disk_cache_empty(
+    monkeypatch: pytest.MonkeyPatch, local_repos: LocalRepos, tmp_path: Path, httpx_mock
+) -> None:
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(local_repos.root))
+    cache_dir = tmp_path / "cache"
+    result = CliRunner().invoke(
+        app, ["laws", "article", "예시법", "1", "--json", "--cache-dir", str(cache_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    assert not [path for path in cache_dir.rglob("*") if path.is_file()]
+
+
+def test_missing_root_is_a_clean_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, httpx_mock) -> None:
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(tmp_path / "missing"))
+    result = CliRunner().invoke(app, ["laws", "list", "--json", "--no-cache"])
+    assert result.exit_code == 1
+    assert "LEGALIZE_LOCAL_ROOT" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_without_the_variable_requests_go_to_github(monkeypatch: pytest.MonkeyPatch, httpx_mock) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("LEGALIZE_GITHUB_TOKEN", raising=False)
+    httpx_mock.add_response(
+        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/legalize-kr/git/trees/.*"),
+        json={"truncated": False, "tree": [
+            {"path": "kr/원격법/법률.md", "type": "blob", "sha": "b" * 40},
+        ]},
+    )
+    result = CliRunner().invoke(app, ["laws", "list", "--json", "--no-cache"])
+    assert result.exit_code == 0, result.output
+    assert [item["path"] for item in json.loads(result.output)["items"]] == ["kr/원격법/법률.md"]

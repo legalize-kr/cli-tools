@@ -1,4 +1,4 @@
-"""``GET /search/code`` wrapper — requires a GitHub token."""
+"""``GET /search/code`` wrapper — requires a GitHub token or a local clone."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 
 from ..http import GitHubClient
+from ..local_git import is_local_repo
 from ..util.errors import AuthError, LegalizeError
 
 GITHUB_SEARCH_RESULT_LIMIT = 1000
@@ -38,6 +39,15 @@ class CodeSearchResult(BaseModel):
     has_more: bool
 
 
+def code_search_available(client: GitHubClient, repo: str) -> bool:
+    """Whether body search can run on ``repo`` (``owner/name``).
+
+    GitHub's code search needs a token; a local clone is searched without one.
+    """
+    owner, _, name = repo.partition("/")
+    return client.token_source != "none" or is_local_repo(client, owner, name)
+
+
 def search_code(
     client: GitHubClient,
     query: str,
@@ -47,7 +57,7 @@ def search_code(
 ) -> List[CodeMatch]:
     """Run a ``/search/code`` query restricted to ``repo``.
 
-    :raises AuthError: if the client has no token attached.
+    :raises AuthError: if ``repo`` is on GitHub and the client has no token.
     :raises SearchIncompleteError: if GitHub reports a timed-out search.
     """
     return search_code_detailed(client, query, repo=repo, limit=limit).items
@@ -61,7 +71,7 @@ def search_code_detailed(
     limit: int = 100,
 ) -> CodeSearchResult:
     """Run code search while preserving count and pagination metadata."""
-    if client.token_source == "none":
+    if not code_search_available(client, repo):
         raise AuthError(
             "/search/code requires a GitHub token; set GITHUB_TOKEN or pass --token"
         )
@@ -107,6 +117,7 @@ __all__ = [
     "CodeSearchResult",
     "GITHUB_SEARCH_RESULT_LIMIT",
     "SearchIncompleteError",
+    "code_search_available",
     "search_code",
     "search_code_detailed",
 ]

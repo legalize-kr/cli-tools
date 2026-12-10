@@ -94,6 +94,14 @@ class OfflineError(LegalizeError):
     exit_code: int = 9
 
 
+class LocalRepositoryError(LegalizeError):
+    """A local clone under ``LEGALIZE_LOCAL_ROOT`` cannot answer the request.
+
+    Messages never contain local filesystem paths: the same text reaches MCP
+    clients through ``error.message``.
+    """
+
+
 class ParserError(LegalizeError):
     """Generic parsing failure (frontmatter, metadata.json, tree)."""
 
@@ -114,5 +122,6 @@ __all__ = [
     "AmbiguousHeadingLevelError",
     "AuthError",
     "OfflineError",
+    "LocalRepositoryError",
     "ParserError",
 ]

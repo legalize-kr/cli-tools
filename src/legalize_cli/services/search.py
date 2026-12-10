@@ -3,17 +3,18 @@ from __future__ import annotations
 import httpx
 
 from ..config import ADMRULES_REPO, LAWS_REPO, ORDINANCES_REPO, OWNER, PRECEDENTS_REPO
-from ..contracts.common import Warning
+from ..contracts.common import Dataset, Warning
 from ..contracts.requests import SearchRequest
 from ..contracts.search import SearchDatasetOutcome, SearchItem, SearchResult
 from ..github.refs import resolve_default_branch_head
+from ..local_git import is_local_repo
 from ..search.code_search import code_search_detailed
 from ..search.tree_filter import tree_filter_items
 from ..util.errors import AuthError, LegalizeError, ParserError
 from .context import ServiceContext
 from .sources import make_source
 
-DATASETS = (
+DATASETS: tuple[tuple[Dataset, str], ...] = (
     ("laws", LAWS_REPO),
     ("precedents", PRECEDENTS_REPO),
     ("admrules", ADMRULES_REPO),
@@ -66,7 +67,6 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
         item for item in DATASETS if item[0] == request.scope
     )
     token_present = context.client.token_source != "none"
-    requested_code = request.strategy == "code" or (request.strategy == "auto" and token_present)
     items: list[SearchItem] = []
     outcomes: list[SearchDatasetOutcome] = []
     warnings: list[Warning] = []
@@ -84,10 +84,15 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     error_code=_error_code(exc),
                 ))
                 continue
-        if requested_code:
+        # Body search needs a token on GitHub; a local clone is searched without one.
+        local = is_local_repo(context.client, OWNER, repo)
+        searchable = local or token_present
+        if request.strategy == "code" or (request.strategy == "auto" and searchable):
             try:
-                if not token_present:
+                if not searchable:
                     raise AuthError("code 검색에는 로컬 실행 환경의 GitHub token이 필요합니다.")
+                # A local clone is searched at its HEAD, so the hits carry that commit.
+                ref = resolve_default_branch_head(context.client, OWNER, repo) if local else None
                 detail = code_search_detailed(
                     context.client, _literal_query(request.keyword),
                     repo=f"{OWNER}/{repo}", limit=request.limit + 1,
@@ -108,7 +113,7 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     items.append(SearchItem(
                         dataset=dataset, path=match.path, match_type="body",
                         source=make_source(
-                            dataset=dataset, repo=repo, path=match.path, ref=None,
+                            dataset=dataset, repo=repo, path=match.path, ref=ref,
                         ),
                     ))
                 outcomes.append(SearchDatasetOutcome(
@@ -116,11 +121,12 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     status="ok", total_matches=detail.total_count,
                     has_more=has_more, error_code=None,
                 ))
-                warnings.append(Warning(
-                    code="SEARCH_INDEX_NOT_SNAPSHOT",
-                    message="GitHub code 검색 인덱스와 특정 저장소 commit의 일치를 보장하지 않습니다.",
-                    dataset=dataset,
-                ))
+                if not local:
+                    warnings.append(Warning(
+                        code="SEARCH_INDEX_NOT_SNAPSHOT",
+                        message="GitHub code 검색 인덱스와 특정 저장소 commit의 일치를 보장하지 않습니다.",
+                        dataset=dataset,
+                    ))
                 continue
             except (LegalizeError, httpx.HTTPError) as exc:
                 if request.strategy == "code":
