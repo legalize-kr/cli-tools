@@ -17,7 +17,8 @@ from .laws import READ_ONLY
 
 def register_search_tool(server: MCPServer, context_factory: ContextFactory) -> None:
     @server.tool(title="한국 법률자료 검색", annotations=READ_ONLY, structured_output=True,
-                 description="code는 GitHub 본문 인덱스, tree와 metadata는 저장소 경로 검색입니다. 과거 snapshot 전체 본문 검색이 아니며 부분 실패와 실제 검색 범위를 결과에 표시합니다.")
+                 description="code는 GitHub 본문 인덱스(로컬 clone을 읽는 dataset은 그 clone의 HEAD 본문), tree와 metadata는 저장소 경로 검색입니다. "
+                             "과거 snapshot 전체 본문 검색이 아니며 부분 실패와 실제 검색 범위를 결과에 표시합니다.")
     def search(
         keyword: Annotated[str, Field(min_length=1, max_length=200)],
         scope: Literal["laws", "precedents", "admrules", "ordinances", "all"] = "all",

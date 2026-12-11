@@ -12,10 +12,12 @@ from typing import Optional, cast
 
 import typer
 
+from ..config import LAWS_REPO, OWNER
 from ..contracts.requests import LawGetRequest
 from ..laws.asof import Semantic
 from ..laws.list import enumerate_laws
 from ..laws.lookup import resolve_law_file_as_of
+from ..local_git import is_local_repo
 from ..services.context import ServiceContext
 from ..services.dates import parse_date_or_today
 from ..services.laws import get_law
@@ -210,7 +212,19 @@ def _preflight_budget(
     pass --limit or --yes-exhaust-quota, OR (b) remaining quota is insufficient
     for the minimum ``2 × candidates`` request estimate. ``시행일자`` can read
     more candidate frontmatters, so its actual request count may be higher.
+
+    A local clone is held to the size check of (a) alone, token or not.
     """
+    if is_local_repo(client, OWNER, LAWS_REPO):
+        # A local clone spends no GitHub requests, so there is no quota to
+        # protect. Every law is still one history walk, and thousands of them
+        # run for minutes to hours without output: that has to be asked for.
+        if candidates > default_limit and not yes_exhaust and limit is None:
+            raise LegalizeError(
+                f"would scan {candidates} laws in the local clone "
+                f"(default limit is {default_limit}); pass --limit N or --yes-exhaust-quota"
+            )
+        return
     if not token_present and candidates > default_limit and not yes_exhaust and limit is None:
         raise LegalizeError(
             f"would scan {candidates} laws without a token "

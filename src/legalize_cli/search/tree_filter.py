@@ -15,6 +15,7 @@ from ..config import LAWS_REPO, OWNER
 from ..github.contents import get_file_raw
 from ..github.trees import get_tree
 from ..http import GitHubClient
+from ..local_git import is_local_repo
 from ..util.errors import LegalizeError
 from .unicode import normalize_query, query_variants
 
@@ -50,9 +51,10 @@ def tree_filter_items(
     if not heavy_content_scan:
         return items
 
-    # Heavy scan: pre-flight the budget.
+    # Heavy scan: pre-flight the budget. A local clone spends none of it, and the
+    # last rate limit seen then belongs to a request for another dataset.
     rl = getattr(client, "last_rate_limit", None)
-    if rl is not None:
+    if rl is not None and not is_local_repo(client, owner, repo):
         needed = 2 * len(entries)  # worst-case: fetch every blob
         if needed > rl.remaining and not yes_exhaust:
             raise LegalizeError(

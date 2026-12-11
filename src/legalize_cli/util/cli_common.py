@@ -28,6 +28,7 @@ from ..auth import resolve_token
 from ..cache import DiskCache
 from ..config import DEFAULT_CACHE_DIR
 from ..http import GitHubClient
+from ..local_git import build_client
 from .errors import LegalizeError
 
 #: Every ``--json`` payload carries this top-level literal.
@@ -67,7 +68,7 @@ def make_client(opts: GlobalOpts) -> tuple[GitHubClient, Optional[DiskCache]]:
     cache: Optional[DiskCache] = None
     if not opts.no_cache:
         cache = DiskCache(opts.cache_dir or DEFAULT_CACHE_DIR)
-    client = GitHubClient(token=token, token_source=source, cache=cache)
+    client = build_client(token=token, token_source=source, cache=cache)
     return client, cache
 
 

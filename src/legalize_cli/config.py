@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 from . import __version__
 
@@ -56,6 +57,25 @@ def _resolve_default_cache_dir() -> Path:
 #: Default on-disk cache directory. Computed at import time; callers that
 #: want to honor runtime env changes should call :func:`_resolve_default_cache_dir`.
 DEFAULT_CACHE_DIR: Path = _resolve_default_cache_dir()
+
+#: Environment variable naming the directory that holds local clones of the
+#: mirror repos, each under its repository name (``<root>/legalize-kr``, ...).
+LOCAL_ROOT_ENV: str = "LEGALIZE_LOCAL_ROOT"
+
+
+def resolve_local_root() -> Optional[Path]:
+    """Return the local clone root from ``$LEGALIZE_LOCAL_ROOT``, if set.
+
+    Read at call time so a long-lived process and tests see the current
+    environment. ``None`` means every request goes to the GitHub API. The
+    value is returned as written: the client expands a leading ``~`` and
+    refuses a path that is not absolute.
+    """
+    raw = os.environ.get(LOCAL_ROOT_ENV)
+    if not raw:
+        return None
+    return Path(raw)
+
 
 #: GitHub REST API root.
 GITHUB_API_ROOT: str = "https://api.github.com"
