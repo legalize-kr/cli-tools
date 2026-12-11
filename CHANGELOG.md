@@ -7,6 +7,7 @@
 - `LEGALIZE_LOCAL_ROOT`로 로컬 git clone을 읽는 저장소 백엔드를 추가했습니다.
   clone이 있는 데이터셋은 GitHub API를 호출하지 않고 clone의 `HEAD`에서 읽으며
   토큰 없이 본문을 검색합니다. clone이 없는 데이터셋은 기존대로 GitHub API를 씁니다.
+  MCP 도구 호출의 요청 100회 한도는 clone 읽기를 세지 않고, 60초 deadline은 적용합니다.
 - MCP 경고 `LOCAL_SNAPSHOT`과 오류 `LOCAL_REPOSITORY_ERROR`를 추가했습니다.
   MCP 응답 스키마 2.0과 CLI JSON 1.0은 변경하지 않았습니다.
 

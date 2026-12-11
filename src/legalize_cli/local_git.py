@@ -21,8 +21,9 @@ How a clone is read:
 - Git never fetches. A partial clone that lacks an object fails with
   :class:`LocalRepositoryError`; it neither downloads the object nor reports
   the document as absent.
-- Local answers skip the ETag disk cache and GitHub's rate limit. A
-  :class:`RequestBudget` still counts them, one per request, as it does HTTP.
+- Local answers skip the ETag disk cache and GitHub's rate limit. They do not
+  spend a :class:`RequestBudget`'s request count either, which guards GitHub's
+  quota; the budget's deadline still bounds them.
 """
 
 from __future__ import annotations
@@ -236,8 +237,11 @@ class LocalGitClient(GitHubClient):
         handler = self._route(path, dict(params or {}))
         if handler is None:
             return None
+        # The request count protects GitHub's quota, which a clone does not use;
+        # the deadline still bounds the call. A file-level as-of lookup reads one
+        # frontmatter per revision, so a much-amended law needs more than 100.
         if self._budget is not None:
-            self._budget.consume_request()
+            self._budget.checkpoint()
         answer = handler()
         if self._budget is not None:
             self._budget.checkpoint()

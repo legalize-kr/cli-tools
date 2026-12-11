@@ -923,14 +923,24 @@ def test_search_fails_when_a_hit_cannot_be_identified(client, monkeypatch, answe
 # ---- request budget -------------------------------------------------------
 
 
-def test_each_local_request_spends_one_unit_of_budget(local_repos) -> None:
-    budget = RequestBudget(max_requests=2)
+def test_local_requests_do_not_spend_the_request_count(local_repos) -> None:
+    budget = RequestBudget(max_requests=1)
     with _local(local_repos.root, budget=budget) as client:
-        get_file_raw(client, OWNER, LAWS_REPO, LAW_PATH)  # two git commands, one request
-        assert budget.used_requests == 1
-        resolve_default_branch_head(client, OWNER, LAWS_REPO)
-        with pytest.raises(RequestBudgetExceededError):
+        for _ in range(3):
+            get_file_raw(client, OWNER, LAWS_REPO, LAW_PATH)
             resolve_default_branch_head(client, OWNER, LAWS_REPO)
+    assert budget.used_requests == 0
+
+
+def test_local_request_after_the_deadline_never_reaches_git(local_repos, monkeypatch) -> None:
+    now = [0.0]
+    budget = RequestBudget(deadline_seconds=60.0, clock=lambda: now[0])
+    with _local(local_repos.root, budget=budget) as client:
+        resolve_default_branch_head(client, OWNER, LAWS_REPO)
+        now[0] = 61.0
+        monkeypatch.setattr(local_git.subprocess, "run", lambda *a, **k: pytest.fail("git ran"))
+        with pytest.raises(RequestBudgetExceededError):
+            get_file_raw(client, OWNER, LAWS_REPO, LAW_PATH)
 
 
 def test_git_gets_only_the_time_left_in_the_budget(local_repos, monkeypatch) -> None:

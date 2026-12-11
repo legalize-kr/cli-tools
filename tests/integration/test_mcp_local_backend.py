@@ -264,8 +264,8 @@ def test_root_that_is_not_an_absolute_path_is_reported(local_root, monkeypatch, 
     assert "절대 경로" in error["message"]
 
 
-def test_default_context_counts_local_requests(local_root) -> None:
+def test_default_context_does_not_count_local_requests(local_root) -> None:
     with context_module.default_context_factory() as context:
         list_laws(context, LawListRequest())
         assert context.budget is not None
-        assert context.budget.used_requests == 2  # the ref, then the tree
+        assert context.budget.used_requests == 0  # the ref and the tree came from the clone
