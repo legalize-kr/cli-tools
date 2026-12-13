@@ -10,7 +10,13 @@ from ..github.refs import resolve_default_branch_head
 from ..local_git import is_local_repo
 from ..search.code_search import code_search_detailed
 from ..search.tree_filter import tree_filter_items
-from ..util.errors import AuthError, LegalizeError, LocalRepositoryError, ParserError
+from ..util.errors import (
+    AuthError,
+    LegalizeError,
+    LocalRepositoryError,
+    ParserError,
+    RequestBudgetExceededError,
+)
 from .context import ServiceContext
 from .sources import local_snapshot_warnings, make_source
 
@@ -133,8 +139,12 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     ))
                 continue
             except (LegalizeError, httpx.HTTPError) as exc:
-                # A clone that cannot be read has no path search to fall back to.
-                if request.strategy == "code" or isinstance(exc, LocalRepositoryError):
+                # A clone that cannot be read has no path search to fall back to,
+                # and past the deadline nothing can run. Either way the datasets
+                # already searched are kept, as the loop does for later datasets.
+                if request.strategy == "code" or isinstance(
+                    exc, (LocalRepositoryError, RequestBudgetExceededError)
+                ):
                     errors.append(exc)
                     outcomes.append(SearchDatasetOutcome(
                         dataset=dataset, actual_strategy="none", searched_fields=[],

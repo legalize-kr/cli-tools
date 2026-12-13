@@ -18,6 +18,7 @@ import pytest
 from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
+from legalize_cli import local_git
 from legalize_cli.contracts.requests import LawListRequest
 from legalize_cli.mcp.errors import error_result
 from legalize_cli.mcp.server import build_server
@@ -184,6 +185,34 @@ def test_shallow_clone_error_explains_the_fix_without_the_path(
     )
     # Listing needs no history, so the same clone still answers it.
     assert _call("laws_list", {}).is_error is False
+
+
+@pytest.mark.parametrize("strategy", ["auto", "code"])
+def test_local_search_past_the_deadline_keeps_the_other_datasets(
+    local_root, monkeypatch, httpx_mock, strategy
+) -> None:
+    # A git grep that runs out of the tool call's time raises the budget error.
+    # Under `auto` it used to abort the call and drop the datasets already found.
+    grep = local_git.LocalGitClient._grep
+
+    def slow_admrules(self, repo, *args, **kwargs):
+        if repo.name == "admrule-kr":
+            raise RequestBudgetExceededError("MCP 도구 호출 시간 한도를 넘었습니다.")
+        return grep(self, repo, *args, **kwargs)
+
+    monkeypatch.setattr(local_git.LocalGitClient, "_grep", slow_admrules)
+    if strategy == "auto":
+        _ordinances_on_github(httpx_mock)  # searched by path; body search needs a token there
+
+    data = _call("search", {"keyword": "가상자산", "strategy": strategy}).structured_content
+    errors = {outcome["dataset"]: outcome["error_code"] for outcome in data["outcomes"]}
+    assert errors == {
+        "laws": None, "precedents": None, "admrules": "REQUEST_BUDGET_EXCEEDED",
+        "ordinances": None if strategy == "auto" else "AUTH_REQUIRED",
+    }
+    assert data["complete"] is False
+    assert {item["dataset"] for item in data["items"]} >= {"laws", "precedents"}
+    assert "PARTIAL_SEARCH" in [warning["code"] for warning in data["warnings"]]
 
 
 @pytest.mark.parametrize("strategy", ["auto", "code", "tree"])
