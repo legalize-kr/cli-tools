@@ -297,17 +297,31 @@ def test_offline_body_search_does_not_send_the_keyword(
     assert result.exit_code == 9, result.output
 
 
-def test_offline_without_a_local_root_refuses_every_request(
+def test_offline_without_a_local_root_reads_only_the_cache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, httpx_mock
 ) -> None:
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("LEGALIZE_GITHUB_TOKEN", raising=False)
-    # A cached body is revalidated with an ETag request, so the cache does not
-    # answer offline either.
-    result = CliRunner().invoke(
-        app, ["laws", "list", "--offline", "--json", "--cache-dir", str(tmp_path / "cache")]
+    command = ["laws", "list", "--json", "--cache-dir", str(tmp_path / "cache")]
+
+    # Nothing cached yet: GitHub would have to answer.
+    refused = CliRunner().invoke(app, [*command, "--offline"])
+    assert refused.exit_code == 9, refused.output
+
+    httpx_mock.add_response(
+        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/legalize-kr/git/trees/.*"),
+        headers={"ETag": '"tree-v1"'},
+        json={"truncated": False, "tree": [
+            {"path": "kr/원격법/법률.md", "type": "blob", "sha": "b" * 40},
+        ]},
     )
-    assert result.exit_code == 9, result.output
+    online = CliRunner().invoke(app, command)
+    assert online.exit_code == 0, online.output
+
+    # The cached tree answers without the If-None-Match request an online run sends.
+    cached = CliRunner().invoke(app, [*command, "--offline"])
+    assert cached.exit_code == 0, cached.output
+    assert cached.output == online.output
 
 
 def test_token_used_reports_a_token_github_saw(

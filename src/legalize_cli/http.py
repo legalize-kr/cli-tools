@@ -65,8 +65,9 @@ class GitHubClient:
         self._cache: Optional[DiskCache] = cache
         self._budget = budget
         self._timeout = timeout
-        #: ``--offline``: every request fails with :class:`OfflineError` before
-        #: anything is sent, the ETag revalidation of a cached body included.
+        #: ``--offline``: a cached body is returned without its ETag
+        #: revalidation, and any other request fails with :class:`OfflineError`
+        #: before anything is sent.
         self._offline = offline
         #: Whether a request has carried the token. A request a local clone
         #: answers never reaches here, so a token that was only configured
@@ -100,6 +101,9 @@ class GitHubClient:
         if self._cache is not None and cache_ttl is not None:
             cached = self._cache.get_with_etag(cache_key)
             if cached is not None:
+                if self._offline:
+                    # Offline reads the cache as it is; a revalidation is a request.
+                    return _json.loads(cached.body.decode("utf-8"))
                 extra_headers["If-None-Match"] = cached.etag
 
         response = self._request(
