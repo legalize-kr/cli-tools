@@ -77,7 +77,11 @@ def search_code_detailed(
         )
 
     q = f"{query} repo:{repo} extension:md"
-    target = min(max(limit, 1), GITHUB_SEARCH_RESULT_LIMIT)
+    owner, _, name = repo.partition("/")
+    # GitHub serves at most 1,000 results and caps total_count to match. A
+    # local clone has no such cap, so its count is the real number of files.
+    cap = None if is_local_repo(client, owner, name) else GITHUB_SEARCH_RESULT_LIMIT
+    target = max(limit, 1) if cap is None else min(max(limit, 1), cap)
     per_page = min(target, 100)
     page = 1
     items: list[dict] = []
@@ -98,7 +102,9 @@ def search_code_detailed(
         page_items = payload.get("items", [])
         items.extend(page_items)
 
-        total_count = min(payload.get("total_count", 0), GITHUB_SEARCH_RESULT_LIMIT)
+        total_count = payload.get("total_count", 0)
+        if cap is not None:
+            total_count = min(total_count, cap)
         reported_total = total_count
         if len(items) >= total_count or len(page_items) < per_page:
             break

@@ -28,6 +28,7 @@ from legalize_cli.github.blobs import get_blob_raw
 from legalize_cli.github.commits import list_commits
 from legalize_cli.github.contents import get_file_raw
 from legalize_cli.github.refs import resolve_default_branch_head
+from legalize_cli.github import search_code as search_code_module
 from legalize_cli.github.search_code import search_code, search_code_detailed
 from legalize_cli.github.trees import get_tree
 from legalize_cli.http import GitHubClient
@@ -225,6 +226,16 @@ def test_search_finds_both_middle_dot_spellings(client) -> None:
 
 
 def test_search_limit_reports_more_results(client) -> None:
+    result = search_code_detailed(client, "제1조", repo=LAWS, limit=1)
+    assert [match.path for match in result.items] == [OTHER_LAW_PATH]
+    assert (result.total_count, result.has_more) == (2, True)
+
+
+def test_search_total_count_is_not_capped_at_github_result_limit(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GitHub caps total_count at 1,000; a clone reports every matching file.
+    monkeypatch.setattr(search_code_module, "GITHUB_SEARCH_RESULT_LIMIT", 1)
     result = search_code_detailed(client, "제1조", repo=LAWS, limit=1)
     assert [match.path for match in result.items] == [OTHER_LAW_PATH]
     assert (result.total_count, result.has_more) == (2, True)
