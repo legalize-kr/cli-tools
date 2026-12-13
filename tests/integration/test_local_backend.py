@@ -177,8 +177,33 @@ def test_auto_search_stays_on_paths_unless_every_dataset_can_be_body_searched(
     assert [(item["source"], item["match_type"]) for item in payload["items"]] == [
         ("ordinances", "title"),
     ]
+    # Every dataset left on paths says why, the cloned ones included.
     assert payload["warnings"] == [
-        "no GITHUB_TOKEN — code-search unavailable for ordinances; using tree strategy"
+        *(
+            f"{source} has a local clone, but auto used tree because another dataset in "
+            "scope cannot be body-searched; pass --strategy code to search its body"
+            for source in ("laws", "precedents", "admrules")
+        ),
+        "no GITHUB_TOKEN — code-search unavailable for ordinances; using tree strategy",
+    ]
+
+
+def test_explicit_body_search_warns_about_precedents_left_on_paths(
+    cli: Cli, make_repo, monkeypatch: pytest.MonkeyPatch, httpx_mock
+) -> None:
+    # Only the laws are cloned and there is no token, so the precedents can be
+    # searched by path alone, and the payload has to say so.
+    laws = make_repo("legalize-kr")
+    laws.commit({LAW_PATH: "가상자산사업자"}, date="2024-01-01T12:00:00+09:00")
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(laws.path.parent))
+    httpx_mock.add_response(
+        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/precedent-kr/git/trees/HEAD\?.*"),
+        json={"truncated": False, "tree": []},
+    )
+    payload = cli("search", "가상자산사업자", "--in", "precedents", "--strategy", "code")
+    assert payload["strategy_used"] == "code"
+    assert payload["warnings"] == [
+        "no GITHUB_TOKEN — code-search unavailable for precedents; using tree strategy"
     ]
 
 

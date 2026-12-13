@@ -82,6 +82,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     heavy_content_scan,
                     yes_exhaust,
                     warnings,
@@ -90,7 +91,7 @@ def search_cmd(
             )
         if scope in ("precedents", "all"):
             items.extend(
-                _precedents_items(client, cache, keyword, chosen, warnings, limit)
+                _precedents_items(client, cache, keyword, chosen, strategy, warnings, limit)
             )
         if scope in ("admrules", "all"):
             items.extend(
@@ -99,6 +100,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     warnings,
                     repo=ADMRULES_REPO,
                     source="admrules",
@@ -114,6 +116,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     warnings,
                     repo=ORDINANCES_REPO,
                     source="ordinances",
@@ -151,11 +154,31 @@ def search_cmd(
 # ---- internals --------------------------------------------------------
 
 
+def _warn_path_only(
+    warnings: List[str], *, source: str, searchable: bool, chosen: str, requested: str
+) -> None:
+    """Say why ``source`` got a path search instead of the body search.
+
+    An agent reading ``strategy_used`` alone cannot tell which datasets had
+    their bodies searched, so every dataset left on paths gets a reason, except
+    when the user asked for ``tree`` and body search was available.
+    """
+    if not searchable:
+        scope = "" if source == "laws" else f" for {source}"
+        warnings.append(f"no GITHUB_TOKEN — code-search unavailable{scope}; using tree strategy")
+    elif chosen == "tree" and requested == "auto":
+        warnings.append(
+            f"{source} has a local clone, but auto used tree because another dataset in "
+            "scope cannot be body-searched; pass --strategy code to search its body"
+        )
+
+
 def _laws_items(
     client,
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     heavy: bool,
     yes_exhaust: bool,
     warnings: List[str],
@@ -175,8 +198,9 @@ def _laws_items(
             warnings.append("code-search failed — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{exc}; falling back to tree")
-    if not searchable:
-        warnings.append("no GITHUB_TOKEN — code-search unavailable; using tree strategy")
+    _warn_path_only(
+        warnings, source="laws", searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,
@@ -192,10 +216,12 @@ def _precedents_items(
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     warnings: List[str],
     limit: int,
 ) -> List[dict]:
-    if chosen == "code" and code_search_available(client, f"{OWNER}/{PRECEDENTS_REPO}"):
+    searchable = code_search_available(client, f"{OWNER}/{PRECEDENTS_REPO}")
+    if chosen == "code" and searchable:
         try:
             return code_search_items(
                 client,
@@ -208,6 +234,9 @@ def _precedents_items(
             warnings.append("code-search failed for precedents — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{exc}; falling back to tree")
+    _warn_path_only(
+        warnings, source="precedents", searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,
@@ -222,6 +251,7 @@ def _repo_items(
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     warnings: List[str],
     *,
     repo: str,
@@ -244,10 +274,9 @@ def _repo_items(
             warnings.append(f"code-search failed for {source} — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{source} {exc}; falling back to tree")
-    if not searchable:
-        warnings.append(
-            f"no GITHUB_TOKEN — code-search unavailable for {source}; using tree strategy"
-        )
+    _warn_path_only(
+        warnings, source=source, searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,
