@@ -308,3 +308,21 @@ def test_offline_without_a_local_root_refuses_every_request(
         app, ["laws", "list", "--offline", "--json", "--cache-dir", str(tmp_path / "cache")]
     )
     assert result.exit_code == 9, result.output
+
+
+def test_token_used_reports_a_token_github_saw(
+    cli: Cli, monkeypatch: pytest.MonkeyPatch, httpx_mock
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+    # Laws are cloned: the configured token is never sent.
+    local_only = cli("search", "손해배상", "--in", "laws")
+    assert (local_only["strategy_used"], local_only["token_used"]) == ("code", False)
+
+    # Ordinances are not cloned, so GitHub code search answers with the token.
+    httpx_mock.add_response(
+        url=re.compile(r"https://api\.github\.com/search/code\?.*"),
+        match_headers={"Authorization": "Bearer fake-token"},
+        json={"total_count": 0, "incomplete_results": False, "items": []},
+    )
+    remote = cli("search", "가상자산", "--in", "ordinances")
+    assert (remote["strategy_used"], remote["token_used"]) == ("code", True)

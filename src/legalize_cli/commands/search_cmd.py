@@ -137,7 +137,9 @@ def search_cmd(
             {
                 "query": keyword,
                 "strategy_used": chosen,
-                "token_used": client.token_source != "none",
+                # Whether GitHub saw the token, not whether one is configured:
+                # a search answered by local clones alone sends nothing.
+                "token_used": client.used_token,
                 "items": items,
                 "warnings": warnings,
             },

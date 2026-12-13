@@ -68,6 +68,10 @@ class GitHubClient:
         #: ``--offline``: every request fails with :class:`OfflineError` before
         #: anything is sent, the ETag revalidation of a cached body included.
         self._offline = offline
+        #: Whether a request has carried the token. A request a local clone
+        #: answers never reaches here, so a token that was only configured
+        #: leaves this ``False``.
+        self.used_token = False
         #: Most recent rate-limit snapshot, or ``None`` until the first call.
         self.last_rate_limit: Optional[RateLimit] = None
 
@@ -181,6 +185,8 @@ class GitHubClient:
         if self._budget is not None:
             self._budget.consume_request()
             timeout = min(timeout, max(self._budget.remaining_seconds, 0.001))
+        if self._token:
+            self.used_token = True
         response = self._client.request(
             method, url, params=params, headers=headers, timeout=timeout
         )
