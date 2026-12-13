@@ -42,7 +42,7 @@ def as_of_cmd(
     category: str = typer.Option("all", "--category"),
     include_repealed: bool = typer.Option(False, "--include-repealed"),
     semantic: str = typer.Option("공포일자", "--semantic"),
-    limit: Optional[int] = typer.Option(None, "--limit"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1),
     yes_exhaust: bool = typer.Option(False, "--yes-exhaust-quota"),
     json_output: bool = typer.Option(False, "--json"),
     token: Optional[str] = typer.Option(None, "--token"),
