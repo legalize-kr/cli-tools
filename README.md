@@ -235,12 +235,24 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 
 - 각 clone의 `HEAD` commit을 읽습니다. working tree의 파일은 읽지 않으므로
   커밋하지 않은 수정은 결과에 나타나지 않습니다.
-- clone을 바꾸지 않고 fetch도 하지 않습니다. 데이터는 직접 갱신합니다. 미러는 이력을
-  재구성(force-push)할 때가 있고, 그 뒤에는 `git pull`이 실패합니다.
+- clone을 바꾸지 않고 fetch도 하지 않습니다. 데이터는 직접 갱신합니다.
 
   ```bash
   # 일반 clone
-  git -C ~/legalize-data/legalize-kr fetch --all
+  git -C ~/legalize-data/legalize-kr pull --ff-only
+
+  # bare clone
+  git -C ~/legalize-data/legalize-kr.git fetch origin 'refs/heads/main:refs/heads/main'
+  ```
+
+- 미러는 이력을 재구성(force-push)할 때가 있고, 그 뒤에는 위 명령이 실패합니다.
+  그때만 아래 명령으로 원격 이력에 맞춥니다. **이 명령은 clone에서 한 작업을 지웁니다.**
+  커밋하지 않은 수정과 원격에 없는 로컬 commit이 사라지므로, `git status`와
+  `git log origin/main..HEAD`로 확인하고 필요한 작업은 먼저 옮겨 두세요.
+
+  ```bash
+  # 일반 clone
+  git -C ~/legalize-data/legalize-kr fetch origin
   git -C ~/legalize-data/legalize-kr reset --hard origin/main
 
   # bare clone
@@ -248,10 +260,15 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
   ```
 
 - 결과를 한 시점에 고정하려면 그 commit을 체크아웃합니다
-  (`git switch --detach <commit>`).
+  (`git switch --detach <commit>`). bare clone에는 working tree가 없으므로
+  `git update-ref --no-deref HEAD <commit>`으로 고정하고,
+  `git symbolic-ref HEAD refs/heads/main`으로 되돌립니다. 고정한 동안에는 위의
+  `git pull --ff-only`가 실패하니 먼저 `git switch main`으로 돌아가세요.
 - CLI의 `resolved_commit_sha`와 MCP의 `source.ref`는 로컬 clone의 commit입니다.
   MCP 응답에는 `LOCAL_SNAPSHOT` 경고가 붙습니다. 미러의 이력이 재구성되면
   이 commit이 GitHub에 없어 `source.github_url`이 열리지 않을 수 있습니다.
+- `--offline`을 주면 GitHub에 요청하지 않습니다. clone이 없는 데이터셋은 캐시에 있는
+  응답만 읽고, 캐시에도 없으면 종료 코드 9로 끝납니다.
 - 로컬 응답은 GitHub 요청 한도를 쓰지 않고 디스크 캐시에도 저장하지 않습니다.
   `laws as-of`와 `search --heavy-content-scan`의 남은 한도 확인도 clone에는 적용하지
   않습니다. MCP의 도구 호출당 한도 가운데 60초 deadline은 로컬 읽기에도 적용되고,
@@ -282,13 +299,17 @@ clone이 있는 데이터셋은 토큰 없이 본문을 검색할 수 있습니�
 `git grep`으로 `HEAD`의 `.md` 파일을 찾으므로 결과가 다를 수 있습니다.
 
 토큰이 없을 때 CLI의 `auto`는 검색 범위(`--in`)의 데이터셋에 모두 clone이 있어야 본문 검색을
-고릅니다. clone이 없는 데이터셋이 범위에 있으면 지금처럼 경로 검색(`tree`)을 하므로,
-`--in laws`처럼 범위를 clone이 있는 데이터셋으로 좁히세요. MCP `search`는 dataset별로
+고릅니다. clone이 없는 데이터셋이 범위에 있으면 지금처럼 경로 검색(`tree`)을 하고, 본문을
+검색하지 않은 데이터셋마다 `warnings`에 이유를 남깁니다. `--in laws`처럼 범위를 clone이 있는
+데이터셋으로 좁히거나 `--strategy code`를 지정하세요. `token_used`는 토큰이 설정되었는지가
+아니라 GitHub 요청에 토큰을 실어 보냈는지를 나타냅니다. MCP `search`는 dataset별로
 판단하므로 clone이 있는 dataset은 `auto`에서도 본문을 검색합니다.
 
 - 검색어의 단어가 모두 들어 있는 파일을 찾습니다. 큰따옴표로 묶으면 구절로 찾습니다.
   단어는 부분 문자열로 일치하고 영문 대소문자를 구분하지 않습니다.
-  MCP `search`는 지금처럼 keyword 전체를 한 구절로 찾습니다.
+  MCP `search`는 지금처럼 keyword 전체를 한 구절로 찾습니다. 이때 공백과 구두점도
+  그대로 일치해야 합니다. `제1조(목적)`은 본문의 `제1조 (목적)`을 찾지 못하고,
+  keyword를 따옴표로 감싸면 따옴표까지 찾습니다. GitHub 코드 검색은 구두점을 무시합니다.
 - 결과는 경로순입니다. GitHub 코드 검색은 관련도순입니다.
 - GitHub 코드 검색이 색인하지 않는 384 KB 초과 파일(예: 민법)도 찾습니다.
 - `repo:`, `path:` 같은 GitHub 검색 한정자는 일반 문자로 취급합니다.
@@ -756,7 +777,7 @@ done
 | `--token <t>` | `$GITHUB_TOKEN` 환경변수를 직접 덮어씀 |
 | `--no-cache` | 디스크 캐시 우회 |
 | `--cache-dir <p>` | 캐시 디렉터리 경로 직접 지정 |
-| `--offline` | 네트워크 호출 거부; 캐시만 읽음 |
+| `--offline` | GitHub 요청 거부; 로컬 clone과 캐시만 읽고, 캐시에 없으면 종료 코드 9 |
 | `-v` / `-vv` | stderr에 로그 상세도 증가 |
 
 ## JSON 스키마 버전 관리
