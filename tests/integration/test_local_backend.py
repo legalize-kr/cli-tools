@@ -244,3 +244,42 @@ def test_without_the_variable_requests_go_to_github(monkeypatch: pytest.MonkeyPa
     result = CliRunner().invoke(app, ["laws", "list", "--json", "--no-cache"])
     assert result.exit_code == 0, result.output
     assert [item["path"] for item in json.loads(result.output)["items"]] == ["kr/원격법/법률.md"]
+
+
+def _invoke(*args: str):
+    return CliRunner().invoke(app, [*args, "--json", "--no-cache"])
+
+
+def test_offline_reads_a_clone_without_sending_anything(cli: Cli) -> None:
+    # httpx_mock has no response registered, so any request would fail the test.
+    payload = cli("laws", "list", "--offline")
+    assert {item["path"] for item in payload["items"]} == {LAW_PATH, OTHER_LAW_PATH}
+
+
+def test_offline_refuses_a_dataset_without_a_clone(cli: Cli) -> None:
+    # The fixture root has no ordinance-kr clone, so GitHub would have to answer.
+    result = _invoke("ordinances", "list", "--offline")
+    assert result.exit_code == 9, result.output
+    assert "--offline" in result.output
+
+
+def test_offline_body_search_does_not_send_the_keyword(
+    cli: Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With a token the ordinances would go to GitHub code search, keyword included.
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+    result = _invoke("search", "가상자산", "--in", "all", "--strategy", "code", "--offline")
+    assert result.exit_code == 9, result.output
+
+
+def test_offline_without_a_local_root_refuses_every_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, httpx_mock
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("LEGALIZE_GITHUB_TOKEN", raising=False)
+    # A cached body is revalidated with an ETag request, so the cache does not
+    # answer offline either.
+    result = CliRunner().invoke(
+        app, ["laws", "list", "--offline", "--json", "--cache-dir", str(tmp_path / "cache")]
+    )
+    assert result.exit_code == 9, result.output

@@ -68,7 +68,7 @@ def make_client(opts: GlobalOpts) -> tuple[GitHubClient, Optional[DiskCache]]:
     cache: Optional[DiskCache] = None
     if not opts.no_cache:
         cache = DiskCache(opts.cache_dir or DEFAULT_CACHE_DIR)
-    client = build_client(token=token, token_source=source, cache=cache)
+    client = build_client(token=token, token_source=source, cache=cache, offline=opts.offline)
     return client, cache
 
 

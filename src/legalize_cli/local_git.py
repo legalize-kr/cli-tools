@@ -184,6 +184,7 @@ class LocalGitClient(GitHubClient):
         cache: Optional[DiskCache] = None,
         budget: Optional[RequestBudget] = None,
         local_timeout: float = 120.0,
+        offline: bool = False,
     ) -> None:
         super().__init__(
             token,
@@ -193,6 +194,7 @@ class LocalGitClient(GitHubClient):
             timeout=timeout,
             cache=cache,
             budget=budget,
+            offline=offline,
         )
         self._local_root = _expanded(Path(local_root))
         self._local_timeout = local_timeout
@@ -641,13 +643,25 @@ def build_client(
     token_source: TokenSource,
     cache: Optional[DiskCache] = None,
     budget: Optional[RequestBudget] = None,
+    offline: bool = False,
 ) -> GitHubClient:
-    """Return the client for this process: local-first when the root is set."""
+    """Return the client for this process: local-first when the root is set.
+
+    With ``offline`` the client sends nothing: a request a local clone cannot
+    answer fails with :class:`~legalize_cli.util.errors.OfflineError`.
+    """
     local_root = resolve_local_root()
     if local_root is None:
-        return GitHubClient(token=token, token_source=token_source, cache=cache, budget=budget)
+        return GitHubClient(
+            token=token, token_source=token_source, cache=cache, budget=budget, offline=offline
+        )
     return LocalGitClient(
-        local_root, token=token, token_source=token_source, cache=cache, budget=budget
+        local_root,
+        token=token,
+        token_source=token_source,
+        cache=cache,
+        budget=budget,
+        offline=offline,
     )
 
 

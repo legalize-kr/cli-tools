@@ -25,7 +25,7 @@ from .auth import TokenSource, resolve_token
 from .cache import DiskCache
 from .config import GITHUB_API_ROOT, USER_AGENT
 from .rate_limit import RateLimit
-from .util.errors import NotFoundError, RateLimitError
+from .util.errors import NotFoundError, OfflineError, RateLimitError
 from .services.limits import RequestBudget
 
 #: Default Accept header for REST JSON responses.
@@ -49,6 +49,7 @@ class GitHubClient:
         timeout: float = 30.0,
         cache: Optional[DiskCache] = None,
         budget: Optional[RequestBudget] = None,
+        offline: bool = False,
     ) -> None:
         if token is None and token_source == "none":
             token, token_source = resolve_token(None)
@@ -64,6 +65,9 @@ class GitHubClient:
         self._cache: Optional[DiskCache] = cache
         self._budget = budget
         self._timeout = timeout
+        #: ``--offline``: every request fails with :class:`OfflineError` before
+        #: anything is sent, the ETag revalidation of a cached body included.
+        self._offline = offline
         #: Most recent rate-limit snapshot, or ``None`` until the first call.
         self.last_rate_limit: Optional[RateLimit] = None
 
@@ -169,6 +173,9 @@ class GitHubClient:
             headers["Accept"] = accept
         if extra_headers:
             headers.update(extra_headers)
+
+        if self._offline:
+            raise OfflineError(f"--offline이 지정되어 GitHub에 요청하지 않습니다: {method} {url}")
 
         timeout = self._timeout
         if self._budget is not None:
