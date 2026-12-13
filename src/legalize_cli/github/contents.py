@@ -8,6 +8,7 @@ Callers that already have a blob SHA can also use :mod:`legalize_cli.github.blob
 from __future__ import annotations
 
 from typing import Optional
+from urllib.parse import quote
 
 from ..http import GitHubClient
 from ..util.errors import LegalizeError
@@ -46,9 +47,11 @@ def get_file_raw(
 
     # Translate documented size-limit failures to a typed error; other 403s
     # are already mapped to RateLimitError by the HTTP layer when appropriate.
+    # Encode the path: a raw "#" would end the URL path and a "%20" would be
+    # decoded into a space, so GitHub would serve another file or none.
     try:
         return client.get_raw(
-            f"/repos/{owner}/{repo}/contents/{path}",
+            f"/repos/{owner}/{repo}/contents/{quote(path, safe='/')}",
             params=params or None,
         )
     except Exception as exc:  # pragma: no cover - defensive path

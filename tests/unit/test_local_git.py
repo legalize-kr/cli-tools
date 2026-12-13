@@ -15,7 +15,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 import pytest
@@ -504,6 +504,35 @@ def test_detached_head_is_served_as_the_default_branch(make_repo) -> None:
         assert resolve_default_branch_head(client, OWNER, LAWS_REPO) == pinned
         assert get_file_raw(client, OWNER, LAWS_REPO, "a.md", ref="main") == b"one\n"
         assert [commit.sha for commit in list_commits(client, OWNER, LAWS_REPO, "a.md")] == [pinned]
+
+
+_URL_LIKE_PATHS = {
+    "기관/고시/예시%20규정/본문.md": "퍼센트 이름\n",
+    "기관/고시/예시 규정/본문.md": "공백 이름\n",
+    "기관/고시/나눔&#12539;감사/본문.md": "샵 이름\n",
+}
+
+
+def test_paths_that_look_url_encoded_name_their_own_file(make_repo) -> None:
+    repo = make_repo(LAWS_REPO)
+    repo.commit(_URL_LIKE_PATHS, date="2020-01-01T12:00:00+09:00")
+    with _local(repo.path.parent) as client:
+        for path, text in _URL_LIKE_PATHS.items():
+            assert get_file_raw(client, OWNER, LAWS_REPO, path).decode("utf-8") == text
+
+
+def test_github_receives_the_same_file_names() -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.raw_path.decode("ascii"))
+        return httpx.Response(200, content=b"body")
+
+    with GitHubClient(transport=httpx.MockTransport(handler), token="", token_source="none") as client:
+        for path in _URL_LIKE_PATHS:
+            get_file_raw(client, OWNER, LAWS_REPO, path)
+    # GitHub decodes the path once, so each request names the file as written.
+    assert [unquote(raw.split("/contents/", 1)[1]) for raw in requested] == list(_URL_LIKE_PATHS)
 
 
 def test_working_tree_changes_are_invisible(make_repo) -> None:
