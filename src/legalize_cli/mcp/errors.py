@@ -15,6 +15,7 @@ from ..util.errors import (
     ForcePushError,
     InputValidationError,
     LegalizeError,
+    LocalRepositoryError,
     NotFoundError,
     ParserError,
     RateLimitError,
@@ -60,6 +61,8 @@ def error_result(exc: Exception) -> ErrorResult:
         code, message, source = "RESPONSE_TOO_LARGE", str(exc), exc.source
     elif isinstance(exc, ParserError):
         code, message = "PARSE_ERROR", "원천 문서 형식을 해석하지 못했습니다. 원문을 대조하세요."
+    elif isinstance(exc, LocalRepositoryError):
+        code, message = "LOCAL_REPOSITORY_ERROR", str(exc)
     elif isinstance(exc, httpx.TimeoutException):
         code, message, retryable = "UPSTREAM_TIMEOUT", "GitHub 응답 시간이 초과되었습니다. 나중에 다시 시도하세요.", True
     elif isinstance(exc, httpx.HTTPStatusError):

@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `LEGALIZE_LOCAL_ROOT`로 로컬 git clone을 읽는 저장소 백엔드를 추가했습니다.
+  clone이 있는 데이터셋은 GitHub API를 호출하지 않고 clone의 `HEAD`에서 읽으며
+  토큰 없이 본문을 검색합니다. clone이 없는 데이터셋은 기존대로 GitHub API를 씁니다.
+  MCP 도구 호출의 요청 100회 한도는 clone 읽기를 세지 않고, 60초 deadline은 적용합니다.
+- MCP 경고 `LOCAL_SNAPSHOT`과 오류 `LOCAL_REPOSITORY_ERROR`를 추가했습니다.
+  MCP 응답 스키마 2.0과 CLI JSON 1.0은 변경하지 않았습니다.
+
+### Fixed
+
+- `--offline`이 무시되던 문제를 고쳤습니다. GitHub에 요청하지 않고, 로컬 clone과 캐시로
+  답할 수 없는 요청은 종료 코드 9(`OfflineError`)로 끝냅니다.
+- 파일 경로를 URL 인코딩하지 않아 `#`이나 `%`가 들어간 경로(현재 자치법규·행정규칙 일부)를
+  GitHub에서 읽지 못하거나 다른 파일을 읽던 문제를 고쳤습니다.
+- CLI `search`가 본문을 검색하지 않은 데이터셋(판례 포함)마다 경고를 남깁니다.
+- CLI `search`의 `token_used`는 GitHub 요청에 토큰을 실어 보냈을 때만 `true`입니다.
+- `laws as-of --limit`에 0 이하 값을 거부합니다.
+- MCP `search`의 `total_matches`가 로컬 clone 검색에서 1,000건으로 잘리지 않습니다.
+- MCP `search`의 `auto` 검색에서 한 데이터셋이 시간 한도를 넘어도 다른 데이터셋 결과를
+  `PARTIAL_SEARCH` 경고와 함께 반환합니다.
+
 ## [0.5.1] - 2026-10-07
 
 ### Fixed

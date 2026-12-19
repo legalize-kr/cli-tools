@@ -7,6 +7,7 @@ from ..auth import resolve_token
 from ..cache import DiskCache
 from ..config import DEFAULT_CACHE_DIR
 from ..http import GitHubClient
+from ..local_git import build_client
 from .limits import RequestBudget
 
 
@@ -30,7 +31,7 @@ def default_context_factory() -> ServiceContext:
     token, source = resolve_token()
     cache = DiskCache(DEFAULT_CACHE_DIR)
     budget = RequestBudget()
-    client = GitHubClient(token=token, token_source=source, cache=cache, budget=budget)
+    client = build_client(token=token, token_source=source, cache=cache, budget=budget)
     return ServiceContext(client=client, cache=cache, budget=budget)
 
 

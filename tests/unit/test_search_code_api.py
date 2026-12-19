@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from legalize_cli.github.search_code import SearchIncompleteError, search_code
+from legalize_cli.github.search_code import SearchIncompleteError, search_code, search_code_detailed
 from legalize_cli.http import GitHubClient
 
 
@@ -76,3 +76,22 @@ def test_search_code_raises_on_incomplete_results() -> None:
 
     with pytest.raises(SearchIncompleteError):
         search_code(client, "테스트", repo="legalize-kr/legalize-kr")
+
+
+def test_github_total_count_is_capped_at_the_result_limit() -> None:
+    # GitHub serves at most 1,000 results, so a larger total cannot be paged.
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"total_count": 5794, "incomplete_results": False, "items": [_item(1)]},
+        )
+
+    client = GitHubClient(
+        transport=httpx.MockTransport(handler),
+        token="fake-token",
+        token_source="flag",
+    )
+
+    result = search_code_detailed(client, "시행", repo="legalize-kr/legalize-kr", limit=1)
+
+    assert (result.total_count, result.has_more) == (1000, True)

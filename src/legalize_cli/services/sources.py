@@ -6,7 +6,9 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import yaml
 
-from ..contracts.common import Dataset, SourceReference
+from ..config import OWNER
+from ..contracts.common import Dataset, SourceReference, Warning
+from ..local_git import is_local_repo
 
 
 def safe_original_url(value: object) -> Optional[str]:
@@ -55,4 +57,17 @@ def make_source(
     )
 
 
-__all__ = ["make_source", "original_url_from_markdown", "safe_original_url"]
+def local_snapshot_warnings(client: object, dataset: Dataset, repo: str) -> list[Warning]:
+    """Warn when ``dataset`` was read from a local clone, which may lag GitHub."""
+    if not is_local_repo(client, OWNER, repo):
+        return []
+    return [Warning(
+        code="LOCAL_SNAPSHOT",
+        message="로컬 clone의 HEAD commit에서 읽었습니다. GitHub 미러의 최신 상태보다 오래되었을 수 있습니다.",
+        dataset=dataset,
+    )]
+
+
+__all__ = [
+    "local_snapshot_warnings", "make_source", "original_url_from_markdown", "safe_original_url",
+]

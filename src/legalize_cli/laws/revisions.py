@@ -14,6 +14,7 @@ from ..cache import DiskCache, compute_list_fingerprint
 from ..config import DEFAULT_BRANCH, LAWS_REPO, OWNER
 from ..github.commits import CommitInfo, list_commits
 from ..http import GitHubClient
+from ..local_git import is_local_repo
 from ..util.errors import LegalizeError
 
 #: Seconds offset for KST = +09:00.
@@ -51,7 +52,9 @@ def get_revisions(
                 "aborting to avoid computing wrong --date answers."
             )
 
-    if cache is not None and commits:
+    # A local clone can sit at another commit than GitHub; recording its list
+    # would look like a force-push to the fingerprint check.
+    if cache is not None and commits and not is_local_repo(client, owner, repo):
         repo_slug = f"{owner}/{repo}"
         fingerprint = compute_list_fingerprint(commits)
         prior = cache.get_list_fingerprint(repo_slug, path)

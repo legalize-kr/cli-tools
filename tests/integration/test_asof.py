@@ -90,3 +90,15 @@ def test_asof_cli_json(
     # (we wired the same commits payload for every /commits call).
     for item in payload["items"]:
         assert item["resolved_commit_date"] == "2022-12-27"
+
+
+def test_asof_cli_rejects_a_limit_below_one(monkeypatch) -> None:
+    # A negative limit would slice off the last law instead and skip the
+    # large-scan confirmation, so it is refused before any request.
+    def no_client(*args, **kwargs):
+        raise AssertionError("no client should be built for an invalid --limit")
+
+    monkeypatch.setattr("legalize_cli.commands.asof_cmd.make_client", no_client)
+    for value in ("-1", "0"):
+        result = CliRunner().invoke(app, ["laws", "as-of", "--date", "2022-12-31", "--limit", value])
+        assert result.exit_code == 2, result.output

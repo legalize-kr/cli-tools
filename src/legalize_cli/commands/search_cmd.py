@@ -8,7 +8,7 @@ from typing import List, Optional
 import typer
 
 from ..config import ADMRULES_REPO, LAWS_REPO, ORDINANCES_REPO, OWNER, PRECEDENTS_REPO
-from ..github.search_code import SearchIncompleteError
+from ..github.search_code import SearchIncompleteError, code_search_available
 from ..search.code_search import code_search_items
 from ..search.strategies import select_strategy
 from ..search.tree_filter import tree_filter_items
@@ -19,6 +19,13 @@ from ..util.cli_common import (
     make_client,
 )
 from ..util.errors import AuthError, LegalizeError
+
+_SCOPE_REPOS = {
+    "laws": LAWS_REPO,
+    "precedents": PRECEDENTS_REPO,
+    "admrules": ADMRULES_REPO,
+    "ordinances": ORDINANCES_REPO,
+}
 
 
 def register(app: typer.Typer) -> None:
@@ -56,8 +63,12 @@ def search_cmd(
     chosen = strategy
 
     try:
+        repos = _SCOPE_REPOS.values() if scope == "all" else [_SCOPE_REPOS[scope]]
         chosen = select_strategy(
-            token_present=client.token_source != "none",
+            # A local clone can be body-searched without a token. `auto` picks
+            # body search only if that holds for every dataset in scope, so
+            # `strategy_used` never claims more than was searched.
+            token_present=all(code_search_available(client, f"{OWNER}/{repo}") for repo in repos),
             scope=scope,  # type: ignore[arg-type]
             user_choice=strategy,
         )
@@ -71,6 +82,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     heavy_content_scan,
                     yes_exhaust,
                     warnings,
@@ -79,7 +91,7 @@ def search_cmd(
             )
         if scope in ("precedents", "all"):
             items.extend(
-                _precedents_items(client, cache, keyword, chosen, warnings, limit)
+                _precedents_items(client, cache, keyword, chosen, strategy, warnings, limit)
             )
         if scope in ("admrules", "all"):
             items.extend(
@@ -88,6 +100,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     warnings,
                     repo=ADMRULES_REPO,
                     source="admrules",
@@ -103,6 +116,7 @@ def search_cmd(
                     cache,
                     keyword,
                     chosen,
+                    strategy,
                     warnings,
                     repo=ORDINANCES_REPO,
                     source="ordinances",
@@ -123,7 +137,9 @@ def search_cmd(
             {
                 "query": keyword,
                 "strategy_used": chosen,
-                "token_used": client.token_source != "none",
+                # Whether GitHub saw the token, not whether one is configured:
+                # a search answered by local clones alone sends nothing.
+                "token_used": client.used_token,
                 "items": items,
                 "warnings": warnings,
             },
@@ -140,17 +156,38 @@ def search_cmd(
 # ---- internals --------------------------------------------------------
 
 
+def _warn_path_only(
+    warnings: List[str], *, source: str, searchable: bool, chosen: str, requested: str
+) -> None:
+    """Say why ``source`` got a path search instead of the body search.
+
+    An agent reading ``strategy_used`` alone cannot tell which datasets had
+    their bodies searched, so every dataset left on paths gets a reason, except
+    when the user asked for ``tree`` and body search was available.
+    """
+    if not searchable:
+        scope = "" if source == "laws" else f" for {source}"
+        warnings.append(f"no GITHUB_TOKEN — code-search unavailable{scope}; using tree strategy")
+    elif chosen == "tree" and requested == "auto":
+        warnings.append(
+            f"{source} has a local clone, but auto used tree because another dataset in "
+            "scope cannot be body-searched; pass --strategy code to search its body"
+        )
+
+
 def _laws_items(
     client,
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     heavy: bool,
     yes_exhaust: bool,
     warnings: List[str],
     limit: int,
 ) -> List[dict]:
-    if chosen == "code" and client.token_source != "none":
+    searchable = code_search_available(client, f"{OWNER}/{LAWS_REPO}")
+    if chosen == "code" and searchable:
         try:
             return code_search_items(
                 client,
@@ -163,8 +200,9 @@ def _laws_items(
             warnings.append("code-search failed — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{exc}; falling back to tree")
-    if client.token_source == "none":
-        warnings.append("no GITHUB_TOKEN — code-search unavailable; using tree strategy")
+    _warn_path_only(
+        warnings, source="laws", searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,
@@ -180,10 +218,12 @@ def _precedents_items(
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     warnings: List[str],
     limit: int,
 ) -> List[dict]:
-    if chosen == "code" and client.token_source != "none":
+    searchable = code_search_available(client, f"{OWNER}/{PRECEDENTS_REPO}")
+    if chosen == "code" and searchable:
         try:
             return code_search_items(
                 client,
@@ -196,6 +236,9 @@ def _precedents_items(
             warnings.append("code-search failed for precedents — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{exc}; falling back to tree")
+    _warn_path_only(
+        warnings, source="precedents", searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,
@@ -210,6 +253,7 @@ def _repo_items(
     cache,
     keyword: str,
     chosen: str,
+    requested: str,
     warnings: List[str],
     *,
     repo: str,
@@ -218,7 +262,8 @@ def _repo_items(
     yes_exhaust: bool = False,
     limit: int = 100,
 ) -> List[dict]:
-    if chosen == "code" and client.token_source != "none":
+    searchable = code_search_available(client, f"{OWNER}/{repo}")
+    if chosen == "code" and searchable:
         try:
             return code_search_items(
                 client,
@@ -231,10 +276,9 @@ def _repo_items(
             warnings.append(f"code-search failed for {source} — falling back to tree")
         except SearchIncompleteError as exc:
             warnings.append(f"{source} {exc}; falling back to tree")
-    if client.token_source == "none":
-        warnings.append(
-            f"no GITHUB_TOKEN — code-search unavailable for {source}; using tree strategy"
-        )
+    _warn_path_only(
+        warnings, source=source, searchable=searchable, chosen=chosen, requested=requested
+    )
     return tree_filter_items(
         client,
         cache,

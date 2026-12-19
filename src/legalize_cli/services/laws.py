@@ -22,7 +22,7 @@ from ..util.article_parse import parse_article_query
 from ..util.errors import ArticleNotFoundError, InputValidationError, VersionNotFoundError
 from .context import ServiceContext
 from .dates import parse_date_or_today
-from .sources import make_source
+from .sources import local_snapshot_warnings, make_source
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,8 @@ def get_law(context: ServiceContext, request: LawGetRequest) -> LoadedLaw:
         result=LawResult(
             law=display, category=request.category, version=version, source=source,
             frontmatter=fm, body=body,
-            warnings=_warnings(target, request.semantic, fm.enforcement_date) + _source_warnings(source),
+            warnings=_warnings(target, request.semantic, fm.enforcement_date) + _source_warnings(source)
+            + local_snapshot_warnings(context.client, "laws", LAWS_REPO),
         ),
         raw_text=raw_text,
     )
@@ -123,7 +124,8 @@ def load_law_article(context: ServiceContext, request: LawArticleRequest) -> tup
         article_no=match.article_no, status=match.status,
         annotations=match.annotations, parent_structure=match.parent_structure,
         content=match.content,
-        warnings=_warnings(target, request.semantic, fm.enforcement_date) + _source_warnings(source),
+        warnings=_warnings(target, request.semantic, fm.enforcement_date) + _source_warnings(source)
+        + local_snapshot_warnings(context.client, "laws", LAWS_REPO),
     )
     return result, fm
 
@@ -143,7 +145,8 @@ def list_laws(context: ServiceContext, request: LawListRequest) -> LawListResult
     return LawListResult(
         snapshot=RepositorySnapshot(repository=f"{OWNER}/{LAWS_REPO}", ref=ref),
         total=total, page=request.page, page_size=request.page_size,
-        next_page=next_page, items=window, warnings=[],
+        next_page=next_page, items=window,
+        warnings=local_snapshot_warnings(context.client, "laws", LAWS_REPO),
     )
 
 
@@ -169,6 +172,7 @@ def compare_law_versions(context: ServiceContext, request: LawDiffRequest) -> La
         message="Markdown 구조 비교이며 법적 의미나 효력 변화의 자동 판정이 아닙니다.",
         dataset="laws",
     ))
+    warnings += local_snapshot_warnings(context.client, "laws", LAWS_REPO)
     changes = [ArticleChangeResult(
         article_no=item.article_no, status=item.status, hunk=item.hunk,
         from_article_no=item.from_article_no, similarity=item.similarity,

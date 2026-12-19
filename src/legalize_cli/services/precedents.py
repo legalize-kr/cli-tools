@@ -9,7 +9,7 @@ from ..precedents.enumerate import enumerate_precedents
 from ..precedents.fetch import fetch_by_id_or_path
 from ..precedents.list import list_precedents as paginate_precedents
 from .context import ServiceContext
-from .sources import make_source, original_url_from_markdown
+from .sources import local_snapshot_warnings, make_source, original_url_from_markdown
 from .validation import validate_repository_identifier
 
 
@@ -22,7 +22,8 @@ def list_precedents(context: ServiceContext, request: PrecedentListRequest) -> P
     return PrecedentListResult(
         snapshot=RepositorySnapshot(repository=f"{OWNER}/{PRECEDENTS_REPO}", ref=ref),
         total=total, page=request.page, page_size=request.page_size,
-        next_page=next_page, items=window, warnings=[],
+        next_page=next_page, items=window,
+        warnings=local_snapshot_warnings(context.client, "precedents", PRECEDENTS_REPO),
     )
 
 
@@ -39,6 +40,7 @@ def get_precedent(context: ServiceContext, request: PrecedentGetRequest) -> Prec
         message="문서 frontmatter에서 안전한 공식 원문 URL을 확인할 수 없습니다.",
         dataset="precedents",
     )]
+    warnings += local_snapshot_warnings(context.client, "precedents", PRECEDENTS_REPO)
     return PrecedentDocumentResult(
         identifier=request.identifier,
         source=make_source(dataset="precedents", repo=PRECEDENTS_REPO, path=path, ref=ref, original_url=original),

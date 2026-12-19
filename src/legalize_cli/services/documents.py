@@ -19,7 +19,7 @@ from ..contracts.requests import (
 from ..documents import enumerate_documents, fetch_document_by_name_or_path, filter_and_paginate_documents
 from ..github.refs import resolve_default_branch_head
 from .context import ServiceContext
-from .sources import make_source, original_url_from_markdown
+from .sources import local_snapshot_warnings, make_source, original_url_from_markdown
 from .validation import validate_repository_identifier
 
 
@@ -45,7 +45,8 @@ def list_administrative_rules(context: ServiceContext, request: AdministrativeRu
     return AdministrativeRuleListResult(
         snapshot=RepositorySnapshot(repository=f"{OWNER}/{ADMRULES_REPO}", ref=ref),
         total=total, page=request.page, page_size=request.page_size,
-        next_page=next_page, items=window, warnings=[],
+        next_page=next_page, items=window,
+        warnings=local_snapshot_warnings(context.client, "admrules", ADMRULES_REPO),
     )
 
 
@@ -61,7 +62,9 @@ def get_administrative_rule(context: ServiceContext, request: AdministrativeRule
     return AdministrativeRuleDocumentResult(
         identifier=request.identifier,
         source=make_source(dataset="admrules", repo=ADMRULES_REPO, path=path, ref=ref, original_url=original),
-        body=text, warnings=[] if original else [_missing_source_warning("admrules")],
+        body=text,
+        warnings=([] if original else [_missing_source_warning("admrules")])
+        + local_snapshot_warnings(context.client, "admrules", ADMRULES_REPO),
     )
 
 
@@ -75,7 +78,8 @@ def list_ordinances(context: ServiceContext, request: OrdinanceListRequest) -> O
     return OrdinanceListResult(
         snapshot=RepositorySnapshot(repository=f"{OWNER}/{ORDINANCES_REPO}", ref=ref),
         total=total, page=request.page, page_size=request.page_size,
-        next_page=next_page, items=window, warnings=[],
+        next_page=next_page, items=window,
+        warnings=local_snapshot_warnings(context.client, "ordinances", ORDINANCES_REPO),
     )
 
 
@@ -91,7 +95,9 @@ def get_ordinance(context: ServiceContext, request: OrdinanceGetRequest) -> Ordi
     return OrdinanceDocumentResult(
         identifier=request.identifier,
         source=make_source(dataset="ordinances", repo=ORDINANCES_REPO, path=path, ref=ref, original_url=original),
-        body=text, warnings=[] if original else [_missing_source_warning("ordinances")],
+        body=text,
+        warnings=([] if original else [_missing_source_warning("ordinances")])
+        + local_snapshot_warnings(context.client, "ordinances", ORDINANCES_REPO),
     )
 
 
