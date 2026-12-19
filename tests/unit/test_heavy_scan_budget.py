@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from legalize_cli.http import GitHubClient
-from legalize_cli.search.tree_filter import tree_filter_items
+from legalize_cli.search.tree_filter import tree_filter_detailed, tree_filter_items
 from legalize_cli.util.errors import LegalizeError
 
 
@@ -49,6 +49,27 @@ def test_refuses_when_budget_insufficient() -> None:
             )
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("heavy", [False, True])
+def test_scan_count_excludes_path_hits_and_includes_body_misses(heavy) -> None:
+    reads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/git/trees/" in request.url.path:
+            return httpx.Response(200, json={"tree": [
+                {"path": "match.md", "type": "blob", "sha": "a"},
+                {"path": "other.md", "type": "blob", "sha": "b"},
+                {"path": "folder", "type": "tree", "sha": "c"},
+            ]})
+        reads.append(request.url.path)
+        return httpx.Response(200, text="unrelated")
+
+    with GitHubClient(transport=httpx.MockTransport(handler)) as client:
+        items, scanned = tree_filter_detailed(client, "match", heavy_content_scan=heavy)
+    assert items == [{"source": "laws", "path": "match.md", "match_type": "title"}]
+    assert reads == (["/repos/legalize-kr/legalize-kr/contents/other.md"] if heavy else [])
+    assert scanned == len(reads)
 
 
 def test_allows_when_yes_exhaust() -> None:

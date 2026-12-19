@@ -17,12 +17,18 @@
   답할 수 없는 요청은 종료 코드 9(`OfflineError`)로 끝냅니다.
 - 파일 경로를 URL 인코딩하지 않아 `#`이나 `%`가 들어간 경로(현재 자치법규·행정규칙 일부)를
   GitHub에서 읽지 못하거나 다른 파일을 읽던 문제를 고쳤습니다.
-- CLI `search`가 본문을 검색하지 않은 데이터셋(판례 포함)마다 경고를 남깁니다.
+- CLI `search`가 `tree`로 전환된 데이터셋(법령 포함)을 결과가 0건일 때도 알립니다.
+  `--heavy-content-scan`에서는 실제로 읽은 본문 수와 경로만 검색한 경우(판례 등)를 구분합니다.
 - CLI `search`의 `token_used`는 GitHub 요청에 토큰을 실어 보냈을 때만 `true`입니다.
 - `laws as-of --limit`에 0 이하 값을 거부합니다.
 - MCP `search`의 `total_matches`가 로컬 clone 검색에서 1,000건으로 잘리지 않습니다.
 - MCP `search`의 `auto` 검색에서 한 데이터셋이 시간 한도를 넘어도 다른 데이터셋 결과를
   `PARTIAL_SEARCH` 경고와 함께 반환합니다.
+
+### Documentation
+
+- 온라인 조회, ETag 캐시만 사용하는 `--offline` 조회, 전체 로컬 이력이 필요한 조회를 구분했습니다.
+- 일반 clone과 bare clone의 갱신, 이력 재생성 후 백업과 복구, `HEAD` 고정 방법을 분리했습니다.
 
 ## [0.5.1] - 2026-10-07
 

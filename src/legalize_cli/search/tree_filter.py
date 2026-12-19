@@ -1,9 +1,7 @@
-"""No-token-path search: match the query against paths from the tree API.
+"""Match paths in the tree, optionally scanning the remaining file bodies.
 
-Optional ``--heavy-content-scan`` fetches each candidate file for a body
-grep. We refuse that mode unless the rate-limit budget comfortably covers
-``2 × candidate_count`` fetches or the user explicitly passes
-``--yes-exhaust-quota``.
+For remote scans, check the available rate-limit budget against twice the
+number of tree entries unless the user passes ``--yes-exhaust-quota``.
 """
 
 from __future__ import annotations
@@ -33,6 +31,25 @@ def tree_filter_items(
     source: str = "laws",
 ) -> List[Dict[str, str]]:
     """Return ``items[]`` from the tree-filter strategy."""
+    items, _ = tree_filter_detailed(
+        client, query, owner=owner, repo=repo, ref=ref,
+        heavy_content_scan=heavy_content_scan, yes_exhaust=yes_exhaust, source=source,
+    )
+    return items
+
+
+def tree_filter_detailed(
+    client: GitHubClient,
+    query: str,
+    *,
+    owner: str = OWNER,
+    repo: str = LAWS_REPO,
+    ref: str = "HEAD",
+    heavy_content_scan: bool = False,
+    yes_exhaust: bool = False,
+    source: str = "laws",
+) -> tuple[List[Dict[str, str]], int]:
+    """Return matches and the number of file bodies actually searched."""
     canonical, alt = query_variants(query)
     entries = get_tree(client, owner, repo, ref)
 
@@ -49,7 +66,7 @@ def tree_filter_items(
     ]
 
     if not heavy_content_scan:
-        return items
+        return items, 0
 
     # Heavy scan: pre-flight the budget. A local clone spends none of it, and the
     # last rate limit seen then belongs to a request for another dataset.
@@ -62,7 +79,8 @@ def tree_filter_items(
                 "pass --yes-exhaust-quota to proceed or set GITHUB_TOKEN"
             )
 
-    # Fetch every candidate body; add body matches on top of title matches.
+    # Only files that did not match by path need a body read.
+    scanned = 0
     canonical_lower = canonical.lower()
     alt_lower = alt.lower()
     for entry in entries:
@@ -72,10 +90,11 @@ def tree_filter_items(
             "utf-8", errors="replace"
         )
         normalized = normalize_query(body).lower()
+        scanned += 1
         if canonical_lower in normalized or alt_lower in normalized:
             items.append({"source": source, "path": entry.path, "match_type": "body"})
 
-    return items
+    return items, scanned
 
 
-__all__ = ["tree_filter_items"]
+__all__ = ["tree_filter_detailed", "tree_filter_items"]

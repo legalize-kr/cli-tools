@@ -8,6 +8,7 @@ which proves a local command never reaches GitHub.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -18,6 +19,7 @@ from typer.testing import CliRunner
 
 from legalize_cli import local_git
 from legalize_cli.__main__ import app
+from legalize_cli.cache import TTLS
 from legalize_cli.commands import asof_cmd
 
 from ..conftest import (
@@ -219,6 +221,84 @@ def test_explicit_body_search_mixes_local_clones_with_a_remote_dataset(cli: Cli,
     ]
 
 
+def test_missing_laws_clone_is_named_even_without_path_hits(
+    cli: Cli, make_repo, monkeypatch, httpx_mock, tmp_path: Path
+) -> None:
+    for name in ("precedent-kr", "admrule-kr", "ordinance-kr"):
+        make_repo(name).commit({"doc.md": "가상자산사업자"}, date="2024-01-01T12:00:00+09:00")
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(tmp_path / "root"))
+    httpx_mock.add_response(json={"tree": []})
+
+    result = cli("search", "가상자산사업자", "--in", "all", "--strategy", "code")
+    assert result["strategy_used"] == "code"
+    assert [item["source"] for item in result["items"]] == ["precedents", "admrules", "ordinances"]
+    assert result["warnings"] == [
+        "no GITHUB_TOKEN — code-search unavailable for laws; using tree strategy"
+    ]
+
+
+@pytest.mark.parametrize("token", [None, "fake-token"])
+def test_all_clones_use_code_even_when_heavy_scan_is_requested(
+    cli: Cli, make_repo, monkeypatch, tmp_path: Path, token
+) -> None:
+    for name in ("legalize-kr", "precedent-kr", "admrule-kr", "ordinance-kr"):
+        make_repo(name).commit({"doc.md": "가상자산"}, date="2024-01-01T12:00:00+09:00")
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(tmp_path / "root"))
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    result = cli("search", "가상자산", "--in", "all", "--heavy-content-scan")
+    assert result["strategy_used"] == "code" and result["token_used"] is False
+    assert [item["source"] for item in result["items"]] == ["laws", "precedents", "admrules", "ordinances"]
+    assert result["warnings"] == []
+
+
+@pytest.mark.parametrize("strategy", ["auto", "tree", "metadata"])
+@pytest.mark.parametrize("keyword", ["가상자산", "없는검색어"])
+def test_heavy_scan_reports_body_reads_even_without_hits(cli: Cli, httpx_mock, strategy, keyword) -> None:
+    httpx_mock.add_response(json={"tree": [{"path": "doc.md", "type": "blob", "sha": "a" * 40}]})
+    httpx_mock.add_response(text="가상자산 조례")
+    result = cli(
+        "search", keyword, "--in", "all", "--strategy", strategy,
+        "--heavy-content-scan", "--yes-exhaust-quota",
+    )
+    assert result["strategy_used"] == "tree"
+    assert [(item["source"], item["match_type"]) for item in result["items"]] == (
+        [("laws", "body"), ("ordinances", "body")] if keyword == "가상자산" else []
+    )
+    warnings = result["warnings"]
+    assert len(warnings) == 4
+    assert not any("--strategy code" in warning for warning in warnings)
+    for dataset in ("laws", "admrules", "ordinances"):
+        assert any(dataset in w and "scanned" in w for w in warnings)
+    assert any("precedents" in w and "paths only" in w for w in warnings)
+
+
+def test_heavy_scan_skips_files_already_matched_by_path(cli: Cli, httpx_mock) -> None:
+    _ordinances_on_github(httpx_mock)
+    result = cli("search", "가상자산", "--in", "ordinances", "--strategy", "code", "--heavy-content-scan")
+    assert [item["match_type"] for item in result["items"]] == ["title"]
+    assert len(httpx_mock.get_requests()) == 1
+    assert any("ordinances" in w and "paths only" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("scope", ["laws", "precedents", "admrules", "ordinances"])
+def test_incomplete_code_search_reports_actual_fallback(scope, httpx_mock) -> None:
+    httpx_mock.add_response(json={"incomplete_results": True})
+    httpx_mock.add_response(json={"tree": [{"path": "doc.md", "type": "blob", "sha": "a" * 40}]})
+    if scope != "precedents":
+        httpx_mock.add_response(text="no match")
+    result = _invoke(
+        "search", "가상자산", "--in", scope, "--strategy", "code",
+        "--token", "fake-token", "--heavy-content-scan", "--yes-exhaust-quota",
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["strategy_used"] == "code" and payload["items"] == []
+    (warning,) = payload["warnings"]
+    assert scope in warning and "incomplete_results=true" in warning and "tree" in warning
+    assert ("paths only" if scope == "precedents" else "scanned") in warning
+
+
 def test_ordinances_are_read_from_their_own_clone(
     cli: Cli, make_repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -281,6 +361,12 @@ def test_offline_reads_a_clone_without_sending_anything(cli: Cli) -> None:
     assert {item["path"] for item in payload["items"]} == {LAW_PATH, OTHER_LAW_PATH}
 
 
+def test_offline_law_history_uses_only_the_clone(cli: Cli, local_repos: LocalRepos, httpx_mock) -> None:
+    payload = cli("laws", "get", "예시법", "--date", "2020-05-01", "--offline")
+    assert payload["resolved_commit_sha"] == local_repos.law_v1
+    assert httpx_mock.get_requests() == []
+
+
 def test_offline_refuses_a_dataset_without_a_clone(cli: Cli) -> None:
     # The fixture root has no ordinance-kr clone, so GitHub would have to answer.
     result = _invoke("ordinances", "list", "--offline")
@@ -297,22 +383,27 @@ def test_offline_body_search_does_not_send_the_keyword(
     assert result.exit_code == 9, result.output
 
 
+@pytest.mark.parametrize(("dataset", "path"), [
+    ("laws", LAW_PATH), ("precedents", PRECEDENT_PATH),
+    ("admrules", ADMRULE_PATH), ("ordinances", ORDINANCE_PATH),
+])
 def test_offline_without_a_local_root_reads_only_the_cache(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, httpx_mock
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, httpx_mock, dataset, path
 ) -> None:
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("LEGALIZE_GITHUB_TOKEN", raising=False)
-    command = ["laws", "list", "--json", "--cache-dir", str(tmp_path / "cache")]
+    cache_dir = tmp_path / "cache"
+    command = [dataset, "list", "--page-size", "2", "--json", "--cache-dir", str(cache_dir)]
 
     # Nothing cached yet: GitHub would have to answer.
     refused = CliRunner().invoke(app, [*command, "--offline"])
     assert refused.exit_code == 9, refused.output
 
     httpx_mock.add_response(
-        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/legalize-kr/git/trees/.*"),
+        url=re.compile(r"https://api\.github\.com/repos/legalize-kr/[^/]+/git/trees/.*"),
         headers={"ETag": '"tree-v1"'},
         json={"truncated": False, "tree": [
-            {"path": "kr/원격법/법률.md", "type": "blob", "sha": "b" * 40},
+            {"path": path, "type": "blob", "sha": "b" * 40},
         ]},
     )
     online = CliRunner().invoke(app, command)
@@ -322,6 +413,58 @@ def test_offline_without_a_local_root_reads_only_the_cache(
     cached = CliRunner().invoke(app, [*command, "--offline"])
     assert cached.exit_code == 0, cached.output
     assert cached.output == online.output
+    assert json.loads(cached.stdout)["total"] == 1
+
+    bypass = CliRunner().invoke(app, [*command, "--offline", "--no-cache"])
+    assert bypass.exit_code == 9, bypass.output
+    (body,) = (cache_dir / "etag").glob("*.body")
+    expired = body.stat().st_mtime - TTLS["etag"] - 1
+    os.utime(body, (expired, expired))
+    stale = CliRunner().invoke(app, [*command, "--offline"])
+    assert stale.exit_code == 9, stale.output
+    assert len(httpx_mock.get_requests()) == 1  # Only the online run.
+
+
+@pytest.mark.parametrize("strategy", ["tree", "code"])
+@pytest.mark.parametrize("etag", [True, False])
+def test_offline_search_requires_etag_and_never_sends_a_token(
+    strategy, etag, tmp_path: Path, httpx_mock
+) -> None:
+    response = (
+        {"tree": [{"path": LAW_PATH, "type": "blob", "sha": "a" * 40}]}
+        if strategy == "tree" else {"total_count": 0, "items": []}
+    )
+    httpx_mock.add_response(json=response, headers={"ETag": '"v1"'} if etag else {})
+    args = [
+        "search", "예시법", "--in", "laws", "--strategy", strategy,
+        "--token", "fake-token", "--cache-dir", str(tmp_path), "--json",
+    ]
+    runner = CliRunner()
+    online = runner.invoke(app, args)
+    assert online.exit_code == 0, online.output
+    offline = runner.invoke(app, [*args, "--offline"])
+    assert offline.exit_code == (0 if etag else 9), offline.output
+    if etag:
+        assert json.loads(offline.stdout) == {**json.loads(online.stdout), "token_used": False}
+    assert len(httpx_mock.get_requests()) == 1
+
+
+def test_online_law_get_does_not_populate_a_replayable_cache(
+    tmp_path: Path, httpx_mock, commits_fixture, mingbeop_2024_bytes
+) -> None:
+    path = "kr/민법/법률.md"
+    httpx_mock.add_response(json=[{"type": "file", "path": path}], headers={"ETag": '"dir"'})
+    httpx_mock.add_response(json=commits_fixture, headers={"ETag": '"history"'})
+    httpx_mock.add_response(content=mingbeop_2024_bytes, headers={"ETag": '"body"'})
+    options = ["--json", "--cache-dir", str(tmp_path)]
+    runner = CliRunner()
+    online = runner.invoke(app, ["laws", "get", "민법", *options])
+    assert online.exit_code == 0, online.output
+    for name, endpoint in [("민법", "/contents/"), (path, "/commits")]:
+        offline = runner.invoke(app, ["laws", "get", name, *options, "--offline"])
+        assert offline.exit_code == 9, offline.output
+        assert endpoint in offline.output
+    assert len(httpx_mock.get_requests()) == 3
 
 
 def test_token_used_reports_a_token_github_saw(

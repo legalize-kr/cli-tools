@@ -95,12 +95,11 @@ GitHub API는 인증 없이 **시간당 60회** 요청만 허용합니다. 토�
 
 | 명령 | 소비 요청 수 (콜드) |
 |------|---------------------|
-| `laws list` | 1회 (이후 1시간 캐시) |
-| `laws get <name> --date D --semantic 공포일자` | 2회 (커밋 조회 + 파일 조회) |
-| `laws get <name> --semantic 시행일자` | 2회 이상 (커밋 조회 + 후보 개정본 frontmatter 조회) |
-| `laws diff A B --semantic 공포일자` | 4회 (as-of 해석 2회 × 2) |
-| `laws diff A B --semantic 시행일자` | 4회 이상 (각 시점의 후보 개정본 frontmatter 조회) |
-| `search --heavy-content-scan` | 최대 N회 (후보 수만큼); 토큰 없으면 `--yes-exhaust-quota` 필요 |
+| `laws list` | 트리 1회부터 (응답이 잘리면 하위 트리 추가 조회) |
+| `laws get <name> --date D --semantic 공포일자` | 이름으로 조회 시 3회부터 (디렉터리, 커밋 목록, 파일) |
+| `laws get <name> --semantic 시행일자` | 위 요청에 후보 개정본의 frontmatter 조회가 추가될 수 있음 |
+| `laws diff A B` | 두 시점에 대해 각각 법령 조회 |
+| `search --heavy-content-scan` | `tree`에서 트리 조회 후 경로가 일치하지 않은 파일마다 본문 1회 (판례 제외). 남은 한도가 부족하면 `--yes-exhaust-quota` 없이 중단 |
 
 ### 토큰 발급 방법
 
@@ -190,7 +189,10 @@ legalize auth status --json
 데이터 저장소를 clone해 두었다면 GitHub API 대신 그 clone을 읽게 할 수 있습니다.
 요청 한도가 없고, 네트워크 없이 동작하며, clone이 가리키는 commit으로 결과가 고정됩니다.
 대량 조회, 반복 실행, 오프라인 환경에 맞습니다. 명령, MCP 도구, JSON 스키마는 그대로입니다.
-0.5.3까지의 릴리스는 `LEGALIZE_LOCAL_ROOT`를 읽지 않습니다.
+
+> 아래 로컬 조회와 `--offline` 요청 차단은 **아직 릴리스되지 않은 main 소스** 기준입니다.
+> PyPI 0.5.3은 `LEGALIZE_LOCAL_ROOT`를 읽지 않고 `--offline`을 줘도 요청을 보낼 수 있습니다.
+> 소스로 확인하려면 가상환경에서 이 저장소 루트의 `python -m pip install -e '.[mcp]'`를 실행합니다.
 
 ### 설정
 
@@ -217,14 +219,14 @@ legalize laws article 민법 제750조 --json
   상대 경로는 실행한 디렉터리에 따라 다른 곳을 가리키므로 오류입니다.
 - `git`이 `PATH`에 있어야 합니다.
 
-MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경로를 받지 않습니다.
+로컬 stdio MCP 서버는 호스트 설정의 `env`로 받습니다. `command`에는 위 가상환경의
+`legalize-mcp` 실행 파일을 지정하세요. 도구 인자로는 경로를 받지 않습니다.
 
 ```json
 {
   "mcpServers": {
     "legalize-kr": {
-      "command": "uvx",
-      "args": ["--from", "legalize-cli[mcp]", "legalize-mcp"],
+      "command": "/path/to/venv/bin/legalize-mcp",
       "env": { "LEGALIZE_LOCAL_ROOT": "/path/to/legalize-data" }
     }
   }
@@ -236,34 +238,6 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 - 각 clone의 `HEAD` commit을 읽습니다. working tree의 파일은 읽지 않으므로
   커밋하지 않은 수정은 결과에 나타나지 않습니다.
 - clone을 바꾸지 않고 fetch도 하지 않습니다. 데이터는 직접 갱신합니다.
-
-  ```bash
-  # 일반 clone
-  git -C ~/legalize-data/legalize-kr pull --ff-only
-
-  # bare clone
-  git -C ~/legalize-data/legalize-kr.git fetch origin 'refs/heads/main:refs/heads/main'
-  ```
-
-- 미러는 이력을 재구성(force-push)할 때가 있고, 그 뒤에는 위 명령이 실패합니다.
-  그때만 아래 명령으로 원격 이력에 맞춥니다. **이 명령은 clone에서 한 작업을 지웁니다.**
-  커밋하지 않은 수정과 원격에 없는 로컬 commit이 사라지므로, `git status`와
-  `git log origin/main..HEAD`로 확인하고 필요한 작업은 먼저 옮겨 두세요.
-
-  ```bash
-  # 일반 clone
-  git -C ~/legalize-data/legalize-kr fetch origin
-  git -C ~/legalize-data/legalize-kr reset --hard origin/main
-
-  # bare clone
-  git -C ~/legalize-data/legalize-kr.git fetch origin '+refs/heads/main:refs/heads/main'
-  ```
-
-- 결과를 한 시점에 고정하려면 그 commit을 체크아웃합니다
-  (`git switch --detach <commit>`). bare clone에는 working tree가 없으므로
-  `git update-ref --no-deref HEAD <commit>`으로 고정하고,
-  `git symbolic-ref HEAD refs/heads/main`으로 되돌립니다. 고정한 동안에는 위의
-  `git pull --ff-only`가 실패하니 먼저 `git switch main`으로 돌아가세요.
 - CLI의 `resolved_commit_sha`와 MCP의 `source.ref`는 로컬 clone의 commit입니다.
   MCP 응답에는 `LOCAL_SNAPSHOT` 경고가 붙습니다. 미러의 이력이 재구성되면
   이 commit이 GitHub에 없어 `source.github_url`이 열리지 않을 수 있습니다.
@@ -277,6 +251,68 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 - `laws as-of`는 대상 법령이 100개를 넘으면 clone을 읽을 때도 토큰 유무와 관계없이
   `--limit N`이나 `--yes-exhaust-quota`를 요구합니다. 한도는 쓰지 않지만 법령마다 이력을
   찾기 때문입니다([개정 이력 조회 속도](#개정-이력-조회-속도)).
+
+### 일반 clone 갱신과 복구
+
+해당 저장소 디렉터리에서 실행합니다. 먼저 `git status --short --branch`로 현재 브랜치가
+`main`이고 수정, 스테이징, 미추적 파일이 없는지 확인하세요. 작업이 남아 있으면 **여기서 멈추고**
+다른 상위 디렉터리에 새로 clone하는 편이 안전합니다. 브랜치 백업에는 미커밋 변경이 들어가지 않습니다.
+
+```bash
+git fetch origin && git log --oneline origin/main..refs/heads/main
+```
+
+fetch가 성공하고 로그가 비어 있으면 `git merge --ff-only origin/main`으로 갱신합니다.
+로그가 있으면 원격에 없는 commit입니다. 직접 만든 commit과 미러 재생성으로 사라진 이전 이력이
+모두 표시될 수 있습니다. 구분이 어려우면 새 clone을 사용하세요.
+
+원격의 force-push를 확인했고 깨끗한 `main`을 교체하기로 한 경우에만 아래 명령으로 이전 이력을
+보관하고 갱신합니다. 백업 이름이 이미 있으면 새 이름을 사용하세요.
+
+```bash
+test "$(git symbolic-ref -q HEAD)" = refs/heads/main &&
+  changes=$(git status --porcelain --untracked-files=normal) &&
+  test -z "$changes" &&
+  git branch archive-before-refresh refs/heads/main &&
+  git reset --keep origin/main
+```
+
+이전 이력을 다시 읽으려면 깨끗한 상태에서 `git switch archive-before-refresh`를 실행합니다.
+한 시점에 고정할 때는 `git switch --detach <commit>`을 사용합니다. 고정 중 만든 commit은
+`git branch saved-snapshot HEAD`로 보관하고, 갱신을 재개할 때 `git switch main`으로 돌아옵니다.
+
+### Bare clone 갱신과 복구
+
+기본 `git clone --bare`에는 작업 트리와 `origin/main`이 없습니다. 다른 worktree가 연결되지 않은
+bare 저장소 디렉터리에서 실행하세요. 평상시에는 앞에 `+`를 붙이지 않아 fast-forward만 허용합니다.
+
+```bash
+git fetch origin refs/heads/main:refs/heads/main
+```
+
+non-fast-forward로 거절되면 다음처럼 로컬 `main`을 그대로 두고 원격의 새 이력과 비교합니다.
+fetch가 실패하면 중단하세요. `FETCH_HEAD`는 다음 fetch 때 바뀌므로 확인할 commit을 따로 저장합니다.
+
+```bash
+git fetch origin refs/heads/main &&
+  old=$(git rev-parse refs/heads/main) &&
+  new=$(git rev-parse FETCH_HEAD) &&
+  git log --oneline FETCH_HEAD..refs/heads/main
+```
+
+로그에 나온 로컬 작업과 이전 미러 이력을 확인하세요. 원격 이력 재생성이 확실하고 교체를
+원할 때만 같은 셸에서 아래 명령을 실행합니다. 백업 생성에 실패하거나 비교 후 `main`이
+바뀌었다면 교체하지 않습니다. 기존 백업 이름은 재사용하지 마세요.
+
+```bash
+git branch archive-before-refresh "$old" &&
+  git update-ref refs/heads/main "$new" "$old"
+```
+
+이전 이력을 다시 읽으려면 `git symbolic-ref HEAD refs/heads/archive-before-refresh`를,
+특정 commit에 고정하려면 `git update-ref --no-deref HEAD <commit>`을 사용합니다.
+두 경우 모두 `main`을 갱신해도 읽는 시점은 바뀌지 않습니다. 고정한 commit을 보존하려면
+`git branch saved-snapshot HEAD`로 백업하고 `git symbolic-ref HEAD refs/heads/main`으로 돌아옵니다.
 
 ### clone 상태별 동작
 
@@ -298,12 +334,13 @@ MCP 서버는 호스트 설정의 `env`로 받습니다. 도구 인자로는 경
 clone이 있는 데이터셋은 토큰 없이 본문을 검색할 수 있습니다. GitHub 코드 검색 대신
 `git grep`으로 `HEAD`의 `.md` 파일을 찾으므로 결과가 다를 수 있습니다.
 
-토큰이 없을 때 CLI의 `auto`는 검색 범위(`--in`)의 데이터셋에 모두 clone이 있어야 본문 검색을
-고릅니다. clone이 없는 데이터셋이 범위에 있으면 지금처럼 경로 검색(`tree`)을 하고, 본문을
-검색하지 않은 데이터셋마다 `warnings`에 이유를 남깁니다. `--in laws`처럼 범위를 clone이 있는
-데이터셋으로 좁히거나 `--strategy code`를 지정하세요. `token_used`는 토큰이 설정되었는지가
-아니라 GitHub 요청에 토큰을 실어 보냈는지를 나타냅니다. MCP `search`는 dataset별로
-판단하므로 clone이 있는 dataset은 `auto`에서도 본문을 검색합니다.
+토큰이 없을 때 CLI의 `auto`는 검색 범위(`--in`)의 데이터셋에 모두 clone이 있어야 `code`를
+고릅니다. 하나라도 빠지면 전체에 `tree`를 선택합니다. 예를 들어 법령 clone만 없을 때
+`--in all --strategy code`를 지정하면 법령은 경로만, 나머지 세 데이터셋은 본문을 검색합니다.
+법령에서 일치하는 경로가 없어도 `warnings`에 `laws`가 표시됩니다.
+`--heavy-content-scan`을 함께 쓰면 아래 [검색 전략](#search--키워드-검색)에 따라 범위가 달라집니다.
+`token_used`는 실제 GitHub 요청에 토큰을 실어 보냈는지를 나타냅니다.
+MCP `search`는 데이터셋별로 판단하므로 clone이 있는 데이터셋은 `auto`에서도 본문을 검색합니다.
 
 - 검색어의 단어가 모두 들어 있는 파일을 찾습니다. 큰따옴표로 묶으면 구절로 찾습니다.
   단어는 부분 문자열로 일치하고 영문 대소문자를 구분하지 않습니다.
@@ -629,14 +666,20 @@ legalize ordinances get <자치법규명|path> [--type X] [--jurisdiction 광역
 법령, 판례, 행정규칙, 자치법규 전체에서 키워드를 검색합니다.
 
 ```bash
-legalize search <키워드> [--in laws|precedents|admrules|ordinances|all] [--strategy auto|code|tree|metadata] [--json]
+legalize search <키워드> [--in laws|precedents|admrules|ordinances|all] [--strategy auto|code|tree|metadata] [--heavy-content-scan] [--json]
 ```
 
-검색 전략:
-- `code`: GitHub 코드 검색 (토큰 필수, 가장 정확). [로컬 저장소 모드](#로컬-저장소-모드-github-api-없이-조회)에서는 토큰 없이 clone의 본문을 검색
-- `tree`: 토큰 없이 경로명 매칭 (빠름)
-- `metadata`: 기존 호환용 별칭이며 현재는 `tree`와 동일하게 처리
-- `auto`: 토큰 유무에 따라 자동 선택
+CLI JSON의 `strategy_used`는 전체에 선택한 전략입니다. 결과가 0건이어도 데이터셋별
+전환과 본문 스캔 여부는 `warnings`에서 확인하세요. 일반 출력에서는 경고를 stderr로 보냅니다.
+
+- `auto`는 토큰이 있거나 대상 전체가 로컬에 있으면 `code`, 그 외에는 `tree`를 선택합니다.
+- `code`는 로컬 clone의 본문 또는 토큰을 사용하는 GitHub 코드 검색을 이용합니다.
+  토큰도 clone도 없거나 코드 검색 응답이 불완전하면 해당 데이터셋만 `tree`로 전환합니다.
+- `tree`와 기존 별칭 `metadata`는 기본적으로 경로만 검색합니다.
+- `--heavy-content-scan`은 전환된 경우를 포함해 `tree`에서만 적용됩니다. 법령, 행정규칙,
+  자치법규는 경로가 일치한 파일을 `title`로 반환하고 나머지 파일의 본문을 읽습니다.
+  경고의 스캔 수는 일치 건수와 무관하게 실제 읽은 본문 수입니다. 읽을 파일이 없거나
+  판례가 `tree`로 검색된 경우에는 경로만 검색했다고 표시합니다.
 
 ### `cache info` / `cache clear` — 캐시 관리
 
@@ -676,12 +719,11 @@ legalize laws article 민법 제839조의2 --json | jq '{
 }'
 ```
 
-### 예시 3: 부동산 관련 판례 검색 (토큰 없이)
+### 예시 3: 사건번호로 판례 경로 검색 (토큰 없이)
 
 ```bash
-# 판례 메타데이터 인덱스에서 검색 (API 비용 없음)
-legalize search "부동산 점유취득시효" --in precedents --strategy metadata --json | \
-  jq '.items[:5] | .[] | {사건번호: .사건번호, 법원: .법원명, 날짜: .선고일자}'
+# 판례 파일 경로에서 사건번호 검색
+legalize search "2024도10710" --in precedents --strategy metadata --json | jq '.items[:5]'
 ```
 
 ### 예시 4: 법령 전문 검색 (토큰 사용)
@@ -723,13 +765,44 @@ legalize laws article 예시법 1 --date 2026-04-01 --semantic 공포일자 --js
 legalize laws article 예시법 1 --date 2026-04-01 --semantic 시행일자 --json
 ```
 
-### 예시 8: 오프라인 모드 (네트워크 없이 캐시 조회)
+### 예시 8: 온라인 조회, 디스크 캐시, 로컬 Git 비교
+
+**GitHub API로 온라인 조회**할 때는 로컬 루트를 지정하지 않습니다.
 
 ```bash
-# 캐시된 데이터만 사용 (네트워크 차단 환경에서 유용)
-legalize laws get 민법 --offline
-legalize search "손해배상" --in precedents --offline --json
+unset LEGALIZE_LOCAL_ROOT
+legalize laws get 민법 --json
 ```
+
+아래 오프라인 예시는 [main 소스 설치](#로컬-저장소-모드-github-api-없이-조회) 기준입니다.
+**PyPI 0.5.3에서는 `--offline`으로 네트워크 요청을 막을 수 없습니다.**
+
+**디스크 캐시만 사용하는 경우**에는 온라인에서 목록을 한 번 조회한 뒤 같은 캐시 디렉터리에서
+다시 실행합니다. 로컬 clone을 통해 읽은 결과는 이 캐시에 저장되지 않습니다.
+
+```bash
+unset LEGALIZE_LOCAL_ROOT
+legalize laws list --page-size 2 --json
+legalize laws list --page-size 2 --json --offline
+```
+
+필요한 [ETag 캐시](#캐시)가 없거나 만료되면 HTTP로 재검증하지 않고 종료 코드 9를 반환합니다.
+`--offline --no-cache`는 디스크 캐시도 건너뛰므로 위 목록도 clone이 없으면 9로 끝납니다.
+
+**로컬 Git으로 오프라인 조회**하려면 네트워크를 사용할 수 있을 때 전체 이력을 받아 둡니다.
+이미 전체 clone이 있으면 상위 디렉터리만 지정하세요.
+
+```bash
+mkdir -p "$HOME/legalize-data"
+git clone https://github.com/legalize-kr/legalize-kr.git "$HOME/legalize-data/legalize-kr"
+export LEGALIZE_LOCAL_ROOT="$HOME/legalize-data"
+legalize laws get 민법 --offline --no-cache --json
+```
+
+`laws get`은 이름으로 디렉터리를 찾고, 개정 이력을 조회한 뒤 해당 판본의 본문을 읽습니다.
+온라인에서 같은 명령을 실행했어도 디스크 캐시만으로는 이 과정을 반복할 수 없습니다.
+전체 경로를 입력해도 이력과 본문이 필요합니다. `laws article`, `laws diff`, `laws as-of`도
+오프라인에서 개정 이력을 조회하려면 전체 법령 clone이 필요합니다.
 
 ### 예시 9: 판례 전문 조회
 
@@ -759,14 +832,13 @@ legalize ordinances get "서울특별시 테스트 조례" --type 조례 --juris
     uvx legalize-cli laws get 개인정보보호법 --json > current-law.json
 ```
 
-### 예시 12: 캐시 워밍 (대량 조회 전 준비)
+### 예시 12: 경로 검색을 위한 캐시 준비
 
 ```bash
-# 자주 사용하는 법령 미리 캐시
-for law in 민법 형법 상법 근로기준법 개인정보보호법; do
-  legalize laws get "$law" > /dev/null
-  echo "$law 캐시 완료"
-done
+# main 소스에서 같은 검색 전략과 데이터셋으로 트리 응답 재사용
+unset LEGALIZE_LOCAL_ROOT
+legalize search 민법 --in laws --strategy tree --json
+legalize search 민법 --in laws --strategy tree --json --offline
 ```
 
 ## 전역 플래그
@@ -777,7 +849,7 @@ done
 | `--token <t>` | `$GITHUB_TOKEN` 환경변수를 직접 덮어씀 |
 | `--no-cache` | 디스크 캐시 우회 |
 | `--cache-dir <p>` | 캐시 디렉터리 경로 직접 지정 |
-| `--offline` | GitHub 요청 거부; 로컬 clone과 캐시만 읽고, 캐시에 없으면 종료 코드 9 |
+| `--offline` | main 소스에서 GitHub 요청 차단. clone이나 유효한 캐시로 처리할 수 없어 요청이 필요하면 종료 코드 9 |
 | `-v` / `-vv` | stderr에 로그 상세도 증가 |
 
 ## JSON 스키마 버전 관리
@@ -807,18 +879,23 @@ CI에서 `tests/unit/test_json_schema_version.py`로 강제 검증합니다.
 
 위치: `~/.cache/legalize-cli/` (`$XDG_CACHE_HOME/legalize-cli/` 또는 `$LEGALIZE_CLI_CACHE_DIR`로 변경 가능)
 
-| 서브디렉터리 | TTL | 내용 |
-|-------------|-----|------|
-| `trees/` | 1시간 | 저장소 트리 목록 |
-| `commits/` | 10분 | 경로별 커밋 목록 |
-| `contents/` | 7일 | 법령/판례/행정규칙/자치법규 마크다운 (경로 + author_date 키) |
-| `precedent-index/` | 24시간 | precedent-kr/metadata.json (~34MB) |
-| `search/` | 1시간 | 코드 검색 결과 |
-| `etag/` | 7일 | 조건부 재검증용 ETag 본문 |
+main 소스의 CLI가 오프라인에서 재사용할 수 있는 HTTP 응답은 `etag/`에 저장한 트리와 코드 검색 JSON입니다.
+GitHub가 ETag를 반환해야 저장되며, 본문 파일 수정 시각부터 **7일** 동안 유효합니다.
+온라인에서는 ETag로 재검증하고, `--offline`에서는 저장된 시점의 결과를 그대로 사용합니다.
+
+- 네 데이터셋의 `list`와 `search --strategy tree`는 해당 요청의 트리 응답이 모두 있으면
+  동작합니다. 조회하는 ref가 다를 수 있어 목록 캐시만으로 검색까지 보장되지는 않습니다.
+- GitHub 코드 검색을 오프라인에서 재사용하려면 토큰이 설정되어 있고 같은 요청의 모든 페이지가
+  캐시되어 있어야 합니다. `/search/code`가 ETag를 보내지 않으면 온라인 검색이 성공해도
+  저장되지 않습니다. 오프라인 본문 검색에는 해당 데이터셋의 clone을 권장합니다.
+- 원문을 읽는 `--heavy-content-scan`이나 각 데이터셋의 본문 조회는 캐시만으로 처리할 수 없습니다.
+- 법령의 `commits/`에 이력과 비교용 지문이 남아 있어도 조회 시 커밋 목록을 다시 요청합니다.
+  디렉터리 조회, 커밋 목록 요청, 원문 다운로드는 ETag 캐시 대상에서 빠집니다.
 
 ## Force-push 안전성
 
-`legalize-kr`, `precedent-kr`, `admrule-kr`, `ordinance-kr` 저장소는 파이프라인이 이력을 재구성할 때 주기적으로 force-push될 수 있습니다. 이 도구는 캐시 데이터를 커밋 SHA가 아닌 `(path, author_date)` 기준으로 주소를 지정합니다. 경로별 핑거프린트가 재빌드 후 콘텐츠 변경을 감지하고 오래된 캐시 항목을 자동으로 무효화합니다.
+원격 이력이 재생성되어도 오프라인 캐시에는 이전 결과가 남을 수 있습니다. 최신 자료가 필요하면
+온라인에서 다시 조회하거나 [일반 clone](#일반-clone-갱신과-복구) 또는 [bare clone](#bare-clone-갱신과-복구)을 갱신하세요.
 
 ## 문제 해결
 
