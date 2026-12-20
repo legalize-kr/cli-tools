@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Optional
+from typing import Iterator, Optional
 from urllib.parse import quote
 import re
 
 from ..cache import DiskCache
 from ..config import LAWS_REPO, OWNER
+from ..github.blobs import get_blob_raw
 from ..github.commits import CommitInfo
 from ..github.contents import get_file_raw
 from ..http import GitHubClient
+from ..local_git import LocalGitClient
 from .asof import ResolvedAsOf, Semantic, resolve_as_of_with_frontmatter
 from .frontmatter import parse as parse_frontmatter
 from .model import Frontmatter
@@ -41,9 +43,8 @@ def resolve_law_file_as_of(
 ) -> Optional[ResolvedLawFile]:
     """Fetch and select one law revision under a file-level date semantic.
 
-    A single invocation memoizes each revision body and frontmatter. This is
-    essential for 시행일자 lookup: selection reads candidate frontmatters and
-    the successful candidate is then used again by the presentation layer.
+    Local multi-revision scans discard candidate bodies after parsing and
+    re-read only the winning blob. Ordinary reads stay memoized per call.
     """
     commits = get_revisions(client, cache, path, owner=owner, repo=repo)
     if not commits:
@@ -65,12 +66,30 @@ def resolve_law_file_as_of(
             frontmatter_by_sha[commit.sha] = parse_frontmatter(text)[0]
         return frontmatter_by_sha[commit.sha]
 
+    get_many = None
+    blobs: dict[str, str] = {}
+    if (
+        semantic == "시행일자" and owner == OWNER and repo == LAWS_REPO
+        and isinstance(client, LocalGitClient) and client.is_local(owner, repo)
+    ):
+        def local_metadata(candidates: list[CommitInfo]) -> Iterator[Frontmatter]:
+            refs = [c.sha for c in candidates]
+            for ref, (oid, raw) in zip(refs, client.iter_law_revisions(path, refs), strict=True):
+                blobs[ref] = oid
+                yield parse_frontmatter(raw.decode("utf-8", errors="replace"))[0]
+
+        get_many = local_metadata
+
     resolution = resolve_as_of_with_frontmatter(
-        commits, target_date, semantic, get_frontmatter
+        commits, target_date, semantic, get_frontmatter, get_many=get_many
     )
     if resolution is None:
         return None
-    return ResolvedLawFile(resolution=resolution, raw=get_raw(resolution.commit))
+    if blobs:
+        raw = get_blob_raw(client, owner, repo, blobs[resolution.commit.sha])
+    else:
+        raw = get_raw(resolution.commit)
+    return ResolvedLawFile(resolution=resolution, raw=raw)
 
 
 __all__ = ["ResolvedLawFile", "resolve_law_file_as_of"]

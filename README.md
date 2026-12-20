@@ -16,14 +16,14 @@ pipx install legalize-cli
 pip install legalize-cli
 
 # 설치 없이 바로 실행
-uvx --from 'legalize-cli==0.6.0' legalize laws list --json
+uvx --from 'legalize-cli==0.6.1' legalize laws list --json
 ```
 
 MCP 서버까지 사용하려면 `mcp` extra가 필요합니다.
 
 ```bash
 # 설치 없이 MCP 서버 실행
-uvx --from 'legalize-cli[mcp]==0.6.0' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
 
 # 또는 한 번 설치해 계속 사용
 pipx install 'legalize-cli[mcp]'
@@ -371,8 +371,10 @@ legalize search '"제1조 (목적)"' --in laws --strategy code
 ### 개정 이력 조회 속도
 
 `laws get`, `laws article`, `laws diff`, `laws as-of`는 법령 파일의 commit 이력을 찾습니다.
-`시행일자` 기준으로 조회할 때는 후보 개정본을 읽고 각 파일의 시행일을 확인하는 시간도
-듭니다. 같은 commit이라도 Git 객체의 저장 방식과 시스템 부하에 따라 소요 시간이 다릅니다.
+`시행일자` 기준으로 조회할 때는 모든 후보의 시행일을 확인합니다. 로컬 clone에서는 여러
+개정본을 한 번에 최대 32개, 원문 합계 8 MiB 이내로 묶어 읽습니다. 원문 하나가 8 MiB를
+넘으면 임시 파일을 사용해 따로 읽습니다. 이 기준은 조회할 판본 수나 전체 메모리 사용량을
+제한하지 않습니다. 같은 commit이라도 Git 객체의 저장 방식과 시스템 부하에 따라 소요 시간이 다릅니다.
 
 이력 탐색이 느리다면 직접 관리하는 clone에서 선택적으로 changed-path Bloom 필터를
 만들 수 있습니다(git 2.27 이상). 인덱스 생성에는 별도 시간과 디스크 공간이 필요하며,
@@ -409,9 +411,9 @@ Claude Desktop, Cursor 등 MCP 지원 클라이언트에 legalize-kr을 tool로 
 
 `legalize-mcp`는 로컬 stdio MCP 서버입니다. Claude Desktop, Claude Code, Cursor, Gemini CLI 같은 호스트 앱이 이 명령을 실행하고 표준입출력으로 통신합니다.
 
-0.6.0의 로컬 MCP는 응답 `schema_version: "2.0"`이고 CLI의
+0.6.1의 로컬 MCP는 응답 `schema_version: "2.0"`이고 CLI의
 `--json`은 기존 `schema_version: "1.0"`을 유지합니다. 고정 버전은
-`legalize-cli[mcp]==0.6.0`으로 설치합니다.
+`legalize-cli[mcp]==0.6.1`으로 설치합니다.
 
 원격 MCP는 [Legalize-KR Sites 플러그인](https://chatgpt.legalize.kr)입니다.
 사이트에서 안내하는 플러그인을 설치하고 호스트 앱에서 OAuth로 계정을 연결합니다.
@@ -426,7 +428,7 @@ Sites가 제공하는 연결 정보를 사용하며 로컬 stdio 설치는 필�
 
 ```bash
 # 별도 설치 없이 실행
-uvx --from 'legalize-cli[mcp]==0.6.0' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
 
 # 격리 환경에 한 번 설치
 pipx install 'legalize-cli[mcp]'
@@ -478,7 +480,7 @@ commit·GitHub URL·확인된 공식 원문 URL이 구분됩니다. `warnings[]`
   넘었다는 뜻입니다. 개별 `has_more`가 모두 `false`여도 합친 결과가 전체 `limit`을 넘으면
   `truncated=true`입니다.
 
-0.6.0의 로컬 stdio 서버는 GitHub 코드 검색의 HTTP 422 응답을 두 가지로 구분합니다.
+0.6.1의 로컬 stdio 서버는 GitHub 코드 검색의 HTTP 422 응답을 두 가지로 구분합니다.
 GitHub가 검색식 해석 오류를 명시하면 `SEARCH_QUERY_INVALID`, 그 밖에는
 `SEARCH_REQUEST_REJECTED`로 알립니다.
 두 경우 모두 해당 요청을 재시도하거나 경로 검색으로 바꾸지 않습니다. `auto`와 `code`는
@@ -514,7 +516,7 @@ CLI 1.0 소비자는 기존 평평한 `semantic`, `requested_date`,
   "mcpServers": {
     "legalize-kr": {
       "command": "uvx",
-      "args": ["--from", "legalize-cli[mcp]==0.6.0", "legalize-mcp"]
+      "args": ["--from", "legalize-cli[mcp]==0.6.1", "legalize-mcp"]
     }
   }
 }
@@ -555,7 +557,7 @@ CLI 1.0 소비자는 기존 평평한 `semantic`, `requested_date`,
     "legalize-kr": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "legalize-cli[mcp]==0.6.0", "legalize-mcp"]
+      "args": ["--from", "legalize-cli[mcp]==0.6.1", "legalize-mcp"]
     }
   }
 }
@@ -571,7 +573,7 @@ legalize mcp serve
 legalize-mcp
 
 # 설치 없이 실행 확인
-uvx --from 'legalize-cli[mcp]==0.6.0' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
 ```
 
 ### 사용 예시 (Claude에서)
@@ -822,7 +824,7 @@ unset LEGALIZE_LOCAL_ROOT
 legalize laws get 민법 --json
 ```
 
-아래 오프라인 예시는 [로컬 저장소 모드](#로컬-저장소-모드-github-api-없이-조회)를 지원하는 0.6.0 기준입니다.
+아래 오프라인 예시는 [로컬 저장소 모드](#로컬-저장소-모드-github-api-없이-조회)를 지원하는 0.6.1 기준입니다.
 **PyPI 0.5.3에서는 `--offline`으로 네트워크 요청을 막을 수 없습니다.**
 
 **디스크 캐시만 사용하는 경우**에는 온라인에서 목록을 한 번 조회한 뒤 같은 캐시 디렉터리에서
@@ -877,7 +879,7 @@ legalize ordinances get "서울특별시 테스트 조례" --type 조례 --juris
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   run: |
-    uvx --from 'legalize-cli==0.6.0' legalize laws get 개인정보보호법 --json > current-law.json
+    uvx --from 'legalize-cli==0.6.1' legalize laws get 개인정보보호법 --json > current-law.json
 ```
 
 ### 예시 12: 경로 검색을 위한 캐시 준비
@@ -950,7 +952,7 @@ GitHub가 ETag를 반환해야 저장되며, 본문 파일 수정 시각부터 *
 **"legalize-mcp: command not found"**
 ```bash
 # 설치 없이 실행할 수 있는지 먼저 확인
-uvx --from 'legalize-cli[mcp]==0.6.0' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
 
 # 계속 사용할 환경이라면 설치
 pipx install 'legalize-cli[mcp]'

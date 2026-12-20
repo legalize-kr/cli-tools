@@ -29,17 +29,19 @@ How a clone is read:
 from __future__ import annotations
 
 import base64
+import io
 import json as _json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Mapping, NoReturn, Optional, Union
+from typing import Any, BinaryIO, Callable, Iterator, Mapping, NoReturn, Optional, Union
 from urllib.parse import quote, unquote
 
 import httpx
@@ -82,6 +84,8 @@ _SEARCH_QUERY_RE = re.compile(
     re.DOTALL,
 )
 _BATCH_HEADER_RE = re.compile(rb"(?P<sha>[0-9a-f]{40}) (?P<type>blob|tree|commit|tag) (?P<size>\d+)")
+_REVISION_BATCH_COUNT = 32
+_REVISION_BATCH_BYTES = 8 * 1024 * 1024
 #: A problem git reported on stderr (``LC_ALL=C`` keeps the prefix untranslated).
 _GIT_ERROR_RE = re.compile(rb"^(?:error|fatal): ", re.MULTILINE)
 
@@ -169,6 +173,10 @@ class _Answer:
         return _json.dumps(self.payload, ensure_ascii=False).encode("utf-8")
 
 
+class _GitExitError(LocalRepositoryError):
+    """A git process returned a non-zero exit status."""
+
+
 class LocalGitClient(GitHubClient):
     """A :class:`GitHubClient` that prefers local clones under ``local_root``."""
 
@@ -230,6 +238,104 @@ class LocalGitClient(GitHubClient):
     def is_local(self, owner: str, repo: str) -> bool:
         """Whether requests for ``owner/repo`` are answered from a local clone."""
         return self._repo(owner, repo) is not None
+
+    def iter_law_revisions(self, path: str, refs: list[str]) -> Iterator[tuple[str, bytes]]:
+        """Yield blob IDs and bytes in selection order, with bounded read-ahead."""
+        repo = self._repo(OWNER, LAWS_REPO)
+        if repo is None:
+            raise LocalRepositoryError("법령 로컬 저장소가 없습니다.")
+        tree_path = _tree_path(repo, path)
+        names = [f"{self._resolve(repo, ref)}:{tree_path}" for ref in refs]
+        self._checkpoint()
+        try:
+            # Older trees first improves pack locality. Only the metadata pass
+            # is reversed: parse and surface errors in the original order.
+            headers = self._headers(repo, names[::-1])[::-1]
+        except _GitExitError:
+            yield from self._individual_revisions(repo, path, refs)
+            raise
+        self._checkpoint()
+        group: list[re.Match[bytes]] = []
+        total = 0
+        for i, header in enumerate(headers):
+            if header is not None and (header["type"] != b"blob" or len(header["size"]) > 18):
+                header = None
+            size = int(header["size"]) if header is not None else 0
+            if group and (
+                header is None or len(group) == _REVISION_BATCH_COUNT
+                or total + size > _REVISION_BATCH_BYTES
+            ):
+                yield from self._revision_group(repo, path, refs[i - len(group):i], group, total)
+                group = []
+                total = 0
+            if header is None:
+                # Let the usual path distinguish deletions, trees and incomplete
+                # clones. A valid blob here contradicts a malformed preflight.
+                for oid, raw in self._individual_revisions(repo, path, [refs[i]]):
+                    if oid:
+                        raise _invalid_object(repo)
+                    yield oid, raw
+                continue
+            group.append(header)
+            total += size
+        if group:
+            yield from self._revision_group(repo, path, refs[-len(group):], group, total)
+
+    def _checkpoint(self) -> None:
+        if self._budget is not None:
+            self._budget.checkpoint()
+
+    def _individual_revisions(
+        self, repo: _LocalRepo, path: str, refs: list[str]
+    ) -> Iterator[tuple[str, bytes]]:
+        # A failed git process may have read ahead past an earlier YAML error.
+        for ref in refs:
+            self._checkpoint()
+            answer = self._contents(repo, path, {"ref": ref})
+            self._checkpoint()
+            yield (answer.blob or {}).get("sha", ""), answer.as_raw()
+            self._checkpoint()
+
+    def _revision_group(
+        self, repo: _LocalRepo, path: str, refs: list[str], group: list[re.Match[bytes]], total: int
+    ) -> Iterator[tuple[str, bytes]]:
+        query = b"".join(h["sha"] + b"\n" for h in group)
+        self._checkpoint()
+        try:
+            # A single large revision is never skipped. Spool it directly from
+            # Git, avoiding subprocess.run's additional full-size pipe buffers.
+            if total > _REVISION_BATCH_BYTES:
+                with tempfile.TemporaryFile() as stream:
+                    self._git(repo, "cat-file", "--batch", stdin=query, stdout=stream)
+                    if stream.tell() != total + len(group[0][0]) + 2:
+                        raise _invalid_object(repo)
+                    stream.seek(0)
+                    yield from self._revision_frames(repo, group, stream)
+            else:
+                out = self._git(repo, "cat-file", "--batch", stdin=query).stdout
+                yield from self._revision_frames(repo, group, io.BytesIO(out))
+        except _GitExitError:
+            yield from self._individual_revisions(repo, path, refs)
+            raise
+        except OSError as exc:
+            raise LocalRepositoryError(f"{repo.slug}: 로컬 git 임시 파일을 읽지 못했습니다.") from exc
+
+    def _revision_frames(
+        self, repo: _LocalRepo, group: list[re.Match[bytes]], stream: BinaryIO
+    ) -> Iterator[tuple[str, bytes]]:
+        self._checkpoint()
+        for i, header in enumerate(group):
+            size = int(header["size"])
+            if stream.readline(80) != header[0] + b"\n" or header["size"] != str(size).encode():
+                raise _invalid_object(repo)
+            raw = stream.read(size)
+            if len(raw) != size or stream.read(1) != b"\n":
+                raise _invalid_object(repo)
+            if i == len(group) - 1 and stream.read(1):
+                raise _invalid_object(repo)
+            self._checkpoint()
+            yield header["sha"].decode("ascii"), raw
+            self._checkpoint()
 
     # ---- routing -------------------------------------------------------
 
@@ -449,10 +555,7 @@ class LocalGitClient(GitHubClient):
             or found["size"] != str(len(body) - 1).encode("ascii")
             or (_SHA_RE.fullmatch(name) and found["sha"] != query)
         ):
-            raise LocalRepositoryError(
-                f"{repo.slug}: 로컬 git 객체 응답이 불완전하거나 잘못되었습니다. "
-                "`git fsck`로 저장소를 확인하세요."
-            )
+            raise _invalid_object(repo)
         return found["sha"].decode("ascii"), found["type"].decode("ascii"), body[:-1]
 
     def _is_listed(self, repo: _LocalRepo, commit: str, path: str) -> bool:
@@ -581,7 +684,7 @@ class LocalGitClient(GitHubClient):
             return []
         stdin = "".join(f"{name}\n" for name in names).encode("utf-8")
         lines = self._git(repo, "cat-file", "--batch-check", stdin=stdin).stdout.split(b"\n")
-        if len(lines) != len(names) + 1:
+        if len(lines) != len(names) + 1 or lines[-1]:
             raise LocalRepositoryError(f"{repo.slug}: 로컬 저장소의 git 응답을 해석하지 못했습니다.")
         return [_BATCH_HEADER_RE.fullmatch(line) for line in lines[:-1]]
 
@@ -590,6 +693,7 @@ class LocalGitClient(GitHubClient):
         repo: _LocalRepo,
         *args: str,
         stdin: Optional[bytes] = None,
+        stdout: Optional[BinaryIO] = None,
         ok: tuple[int, ...] = (0,),
         literal_pathspecs: bool = True,
         timeout_message: Optional[str] = None,
@@ -617,7 +721,8 @@ class LocalGitClient(GitHubClient):
                 [*command, *args],
                 input=stdin,
                 stdin=subprocess.DEVNULL if stdin is None else None,
-                capture_output=True,
+                stdout=subprocess.PIPE if stdout is None else stdout,
+                stderr=subprocess.PIPE,
                 timeout=timeout,
                 cwd=repo.path,
                 env=env,
@@ -637,7 +742,7 @@ class LocalGitClient(GitHubClient):
             # git's stderr names the cause, but next to local paths (the clone,
             # a config file), and this text reaches MCP clients. The message
             # says how to read it rather than pass it on or guess one cause.
-            raise LocalRepositoryError(
+            raise _GitExitError(
                 f"{repo.slug}: 로컬 저장소를 읽지 못했습니다(git {args[0]} 종료 코드 "
                 f"{proc.returncode}). 원인은 clone 디렉터리에서 `git log -1`이나 `git fsck`를 "
                 "실행하면 git이 알려 줍니다. 흔한 원인은 git 저장소가 아닌 디렉터리, "
@@ -702,6 +807,13 @@ def _unsupported(repo: _LocalRepo, what: str) -> NoReturn:
     # Failing beats forwarding to GitHub: the answer would come from another
     # snapshot and spend the rate limit the local root is meant to spare.
     raise LocalRepositoryError(f"{repo.slug}: 로컬 저장소 백엔드가 지원하지 않는 {what}입니다.")
+
+
+def _invalid_object(repo: _LocalRepo) -> LocalRepositoryError:
+    return LocalRepositoryError(
+        f"{repo.slug}: 로컬 git 객체 응답이 불완전하거나 잘못되었습니다. "
+        "`git fsck`로 저장소를 확인하세요."
+    )
 
 
 def _incomplete(repo: _LocalRepo) -> LocalRepositoryError:

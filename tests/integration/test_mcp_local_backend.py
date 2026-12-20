@@ -168,11 +168,14 @@ def test_paths_cannot_leave_the_repository(local_root) -> None:
     assert "outside every repository" not in _text(missing)
 
 
+@pytest.mark.parametrize("semantic", ["공포일자", "시행일자"])
 def test_intact_first_article_in_truncated_law_is_not_returned(
-    truncated_law, httpx_mock, tmp_path, monkeypatch
+    truncated_law, httpx_mock, tmp_path, monkeypatch, semantic
 ) -> None:
     monkeypatch.setattr(context_module, "DEFAULT_CACHE_DIR", tmp_path / "cache")
-    result = _call("laws_article", {"law_name": "예시법", "article_no": "1", "date": "2021-04-01"})
+    result = _call("laws_article", {
+        "law_name": "예시법", "article_no": "1", "date": "2021-04-01", "semantic": semantic,
+    })
     assert _error(result)["code"] == "LOCAL_REPOSITORY_ERROR"
     assert "새 규정" not in _text(result)
     assert str(truncated_law.path) not in _text(result)
@@ -182,11 +185,18 @@ def test_intact_first_article_in_truncated_law_is_not_returned(
 @pytest.mark.parametrize(("operation", "code"), [
     ("rev-list", "LOCAL_REPOSITORY_ERROR"),
     ("cat-file", "REQUEST_BUDGET_EXCEEDED"),
+    ("--batch-check", "REQUEST_BUDGET_EXCEEDED"),
+    ("--batch", "REQUEST_BUDGET_EXCEEDED"),
 ])
 def test_timed_out_law_read_recovers_on_next_call(
     local_root, make_repo, monkeypatch, operation, code
 ) -> None:
     repo = make_repo("legalize-kr")
+    if operation in ("--batch-check", "--batch"):
+        repo.commit(
+            {LAW_PATH: law_text("2019-01-01", "2019-01-01", "이전")},
+            date="2019-01-01T12:00:00+09:00",
+        )
     head = repo.commit(
         {LAW_PATH: law_text("2020-01-01", "2020-01-01", "정상")},
         date="2020-01-01T12:00:00+09:00",
@@ -197,7 +207,9 @@ def test_timed_out_law_read_recovers_on_next_call(
     run = subprocess.run
 
     def stall_once(command, **kwargs):
-        if operation in command and now[0] == 0 and LAW_PATH.encode() in kwargs["input"]:
+        query = kwargs.get("input") or b""
+        revision = query.count(b"\n") == 2 if operation == "--batch" else LAW_PATH.encode() in query
+        if operation in command and now[0] == 0 and revision:
             now[0] += kwargs["timeout"] + 1
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
         return run(command, **kwargs)

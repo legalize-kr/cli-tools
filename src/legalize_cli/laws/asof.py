@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Callable, List, Literal, Optional
+from typing import Callable, Iterable, List, Literal, Optional
 
 from ..github.commits import CommitInfo
 from .model import Frontmatter
@@ -80,6 +80,8 @@ def resolve_as_of_with_frontmatter(
     target_date: date,
     semantic: Semantic,
     get_frontmatter: Callable[[CommitInfo], Frontmatter],
+    *,
+    get_many: Optional[Callable[[List[CommitInfo]], Iterable[Frontmatter]]] = None,
 ) -> Optional[ResolvedAsOf]:
     """Select the revision whose chosen frontmatter date is at or before target.
 
@@ -113,7 +115,11 @@ def resolve_as_of_with_frontmatter(
     else:
         candidates = candidates_for_semantic(commits, target_date)
 
-    return _choose_by_frontmatter_date(candidates, target_date, semantic, get_frontmatter)
+    if semantic == "시행일자" and len(candidates) > 1 and get_many is not None:
+        metadata = get_many(candidates)
+    else:
+        metadata = map(get_frontmatter, candidates)
+    return _choose_by_frontmatter_date(candidates, target_date, semantic, metadata)
 
 
 # ---- internals --------------------------------------------------------
@@ -145,39 +151,21 @@ def _choose_by_frontmatter_date(
     candidates: List[CommitInfo],
     target_date: date,
     semantic: Semantic,
-    get_frontmatter: Callable[[CommitInfo], Frontmatter],
+    metadata: Iterable[Frontmatter],
 ) -> Optional[ResolvedAsOf]:
-    resolved: list[ResolvedAsOf] = []
-    for commit in candidates:
-        fm = get_frontmatter(commit)
-        semantic_date = (
-            fm.promulgation_date if semantic == "공포일자" else fm.enforcement_date
-        )
-        if semantic_date is not None and semantic_date <= target_date:
-            resolved.append(ResolvedAsOf(commit, fm, semantic_date))
-
-    if not resolved:
-        return None
-
-    newest_semantic = max(item.semantic_date for item in resolved)
-    first_pass = [item for item in resolved if item.semantic_date == newest_semantic]
-
-    newest_promulgation = max(
-        item.frontmatter.promulgation_date or date.min for item in first_pass
-    )
-    second_pass = [
-        item
-        for item in first_pass
-        if (item.frontmatter.promulgation_date or date.min) == newest_promulgation
-    ]
-
-    newest_author = max(item.commit.author_date for item in second_pass)
-    third_pass = [item for item in second_pass if item.commit.author_date == newest_author]
-    newest_committer = max(item.commit.committer_date for item in third_pass)
-    finalists = [
-        item for item in third_pass if item.commit.committer_date == newest_committer
-    ]
-    return min(finalists, key=lambda item: item.commit.sha)
+    # Candidates already break ties by newest author, newest committer, then
+    # smallest SHA. Keep the first on equal dates, without retaining every YAML.
+    best = None
+    best_dates = None
+    for commit, fm in zip(candidates, metadata, strict=True):
+        selected = fm.promulgation_date if semantic == "공포일자" else fm.enforcement_date
+        if selected is None or selected > target_date:
+            continue
+        dates = (selected, fm.promulgation_date or date.min)
+        if best_dates is None or dates > best_dates:
+            best_dates = dates
+            best = ResolvedAsOf(commit, fm, selected)
+    return best
 
 
 def _sort_newest_first(commits: List[CommitInfo]) -> List[CommitInfo]:
