@@ -67,6 +67,22 @@ def test_law_article_by_enforcement_date(cli: Cli, local_repos: LocalRepos) -> N
     assert "이전 규정" in payload["content"]
 
 
+@pytest.mark.parametrize(("semantic", "date"), [
+    ("공포일자", "2021-04-01"),
+    ("시행일자", "2021-07-01"),
+    ("시행일자", "2021-04-01"),  # The damaged candidate would not win.
+])
+def test_law_get_rejects_truncated_revision(truncated_law, httpx_mock, semantic, date) -> None:
+    result = CliRunner().invoke(app, [
+        "laws", "get", "예시법", "--date", date, "--semantic", semantic, "--json", "--no-cache",
+    ])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "legalize-kr/legalize-kr" in result.stderr
+    assert str(truncated_law.path) not in result.stderr
+    assert httpx_mock.get_requests() == []
+
+
 def test_law_get_before_the_first_revision_is_not_found(
     monkeypatch: pytest.MonkeyPatch, local_repos: LocalRepos, httpx_mock
 ) -> None:

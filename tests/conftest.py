@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Optional
@@ -153,3 +154,20 @@ def local_repos(tmp_path_factory: pytest.TempPathFactory) -> LocalRepos:
 def make_repo(tmp_path: Path) -> Callable[[str], GitRepo]:
     """Create ``<tmp_path>/root/<name>`` as an empty git repository a test may change."""
     return lambda name: GitRepo(tmp_path / "root" / name)
+
+
+@pytest.fixture
+def truncated_law(make_repo, monkeypatch) -> GitRepo:
+    """Damage only a private fixture, keeping valid YAML and the entire first article."""
+    repo = make_repo("legalize-kr")
+    first = law_text("2020-01-01", "2020-01-01", "이전 규정")
+    second = law_text("2021-03-01", "2021-07-01", "새 규정")
+    repo.commit({LAW_PATH: first}, date="2020-01-01T12:00:00+09:00")
+    repo.commit({LAW_PATH: second}, date="2021-03-01T12:00:00+09:00")
+    sha = repo.blob(LAW_PATH)
+    obj = repo.path / ".git" / "objects" / sha[:2] / sha[2:]
+    obj.chmod(0o600)
+    header = f"blob {len(second.encode())}\0".encode()
+    obj.write_bytes(zlib.compress(header + second.split("##### 제2조")[0].encode()))
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(repo.path.parent))
+    return repo

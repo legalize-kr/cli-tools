@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
+from legalize_cli import __version__
 from legalize_cli.__main__ import app
 
 
@@ -42,9 +43,10 @@ def test_help_exits_zero(argv) -> None:
     assert result.exit_code == 0, f"{argv} → {result.exit_code}\n{result.output}"
 
 
-def test_readme_mentions_budget() -> None:
+def test_readme_mentions_budget_and_current_uvx_commands() -> None:
     from pathlib import Path
 
     readme = (Path(__file__).parent.parent.parent / "README.md").read_text()
     assert "시간당 60회" in readme
-    assert "uvx --from legalize-cli[mcp] legalize-mcp" in readme
+    assert f"uvx --from 'legalize-cli=={__version__}' legalize laws list --json" in readme
+    assert f"uvx --from 'legalize-cli[mcp]=={__version__}' legalize-mcp" in readme

@@ -6,6 +6,7 @@ import pytest
 from legalize_cli.contracts.requests import SearchRequest
 from legalize_cli.http import GitHubClient
 from legalize_cli.services.context import ServiceContext
+from legalize_cli.services.limits import RequestBudget
 from legalize_cli.services.search import search_documents
 from legalize_cli.util.errors import AuthError
 
@@ -76,6 +77,52 @@ def test_partial_failure_is_not_empty_success() -> None:
     assert result.complete is False
     assert len([outcome for outcome in result.outcomes if outcome.status == "error"]) == 3
     assert "PARTIAL_SEARCH" in [warning.code for warning in result.warnings]
+
+
+@pytest.mark.parametrize("strategy", ["auto", "code"])
+def test_page_two_rejection_discards_only_that_dataset_even_if_other_matches_are_empty(strategy) -> None:
+    pages = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/search/code"
+        pages.append(request.url.params["page"])
+        if "repo:legalize-kr/legalize-kr " not in request.url.params["q"]:
+            return httpx.Response(200, json={"total_count": 0, "items": []})
+        if pages[-1] == "2":
+            return httpx.Response(422, text="private-data")
+        return httpx.Response(200, json={"total_count": 101, "items": [
+            {"path": f"{i}.md", "name": f"{i}.md", "sha": SHA} for i in range(100)
+        ]})
+
+    with _context(handler, token_source="env") as context:
+        result = search_documents(context, SearchRequest(keyword="민법", strategy=strategy, limit=100))
+    assert pages == ["1", "2", "1", "1", "1"]
+    assert result.items == [] and not result.complete and not result.truncated
+    assert result.outcomes[0].error_code == "SEARCH_REQUEST_REJECTED"
+    assert [outcome.total_matches for outcome in result.outcomes] == [None, 0, 0, 0]
+    assert "PARTIAL_SEARCH" in [warning.code for warning in result.warnings]
+
+
+def test_partial_search_after_422_does_not_exceed_http_budget() -> None:
+    calls = []
+    budget = RequestBudget(used_requests=98)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params["q"])
+        if len(calls) == 1:
+            return httpx.Response(200, json={"total_count": 0, "items": []})
+        return httpx.Response(422, json={"message": "Validation Failed"})
+
+    client = GitHubClient(
+        token="test", token_source="env", transport=httpx.MockTransport(handler), budget=budget,
+    )
+    with ServiceContext(client, None, budget) as context:
+        result = search_documents(context, SearchRequest(keyword="민법"))
+    assert budget.used_requests == 100 and len(calls) == 2
+    assert [o.error_code for o in result.outcomes] == [
+        None, "SEARCH_REQUEST_REJECTED", "REQUEST_BUDGET_EXCEEDED", "REQUEST_BUDGET_EXCEEDED",
+    ]
+    assert not result.complete and result.items == []
 
 
 def test_code_query_keeps_fixed_repo_and_blob_sha_is_not_commit() -> None:

@@ -7,6 +7,7 @@ from ..contracts.common import Dataset, Warning
 from ..contracts.requests import SearchRequest
 from ..contracts.search import SearchDatasetOutcome, SearchItem, SearchResult
 from ..github.refs import resolve_default_branch_head
+from ..github.search_code import SearchRejectedError
 from ..local_git import is_local_repo
 from ..search.code_search import code_search_detailed
 from ..search.tree_filter import tree_filter_items
@@ -35,6 +36,8 @@ def _error_code(exc: Exception) -> str:
         return "AUTH_REQUIRED"
     if isinstance(exc, SearchIncompleteError):
         return "SEARCH_INCOMPLETE"
+    if isinstance(exc, SearchRejectedError):
+        return exc.code
     if isinstance(exc, RateLimitError):
         return "RATE_LIMITED"
     if isinstance(exc, RequestBudgetExceededError):
@@ -139,11 +142,10 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
                     ))
                 continue
             except (LegalizeError, httpx.HTTPError) as exc:
-                # A clone that cannot be read has no path search to fall back to,
-                # and past the deadline nothing can run. Either way the datasets
-                # already searched are kept, as the loop does for later datasets.
+                # Preserve other datasets without treating a rejected expression,
+                # unreadable clone or expired budget as a path search.
                 if request.strategy == "code" or isinstance(
-                    exc, (LocalRepositoryError, RequestBudgetExceededError)
+                    exc, (LocalRepositoryError, RequestBudgetExceededError, SearchRejectedError)
                 ):
                     errors.append(exc)
                     outcomes.append(SearchDatasetOutcome(
@@ -199,6 +201,9 @@ def search_documents(context: ServiceContext, request: SearchRequest) -> SearchR
             # A clone that cannot be read is not an outage that a retry gets past.
             for error in errors:
                 if isinstance(error, LocalRepositoryError):
+                    raise error
+            for error in errors:
+                if isinstance(error, SearchRejectedError):
                     raise error
             if len({_error_code(error) for error in errors}) > 1:
                 raise httpx.ConnectError("서로 다른 데이터셋의 검색 오류")

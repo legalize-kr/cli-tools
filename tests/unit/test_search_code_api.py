@@ -7,6 +7,7 @@ import pytest
 
 from legalize_cli.github.search_code import SearchIncompleteError, search_code, search_code_detailed
 from legalize_cli.http import GitHubClient
+from legalize_cli.util.errors import LegalizeError
 
 
 def _item(index: int) -> dict:
@@ -76,6 +77,38 @@ def test_search_code_raises_on_incomplete_results() -> None:
 
     with pytest.raises(SearchIncompleteError):
         search_code(client, "테스트", repo="legalize-kr/legalize-kr")
+
+
+@pytest.mark.parametrize("content", [
+    b"not json", b'{"message":', b'{"message":42}', b'[]',
+    b'{"message":"rejected input: ERROR_TYPE_QUERY_PARSING_FATAL"}',
+])
+def test_unconfirmed_422_does_not_blame_the_query(content) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(422, content=content))
+    with GitHubClient(token="test", token_source="flag", transport=transport) as client:
+        with pytest.raises(LegalizeError, match="검색 요청") as exc:
+            search_code(client, "민법", repo="legalize-kr/legalize-kr")
+    assert "검색식" not in str(exc.value)
+
+
+def test_parse_diagnostic_in_validation_errors_is_recognized() -> None:
+    payload = {
+        "message": "Validation Failed",
+        "errors": [{"message": "ERROR_TYPE_QUERY_PARSING_FATAL unable to parse query!"}],
+    }
+    transport = httpx.MockTransport(lambda request: httpx.Response(422, json=payload))
+    with GitHubClient(token="test", token_source="flag", transport=transport) as client:
+        with pytest.raises(LegalizeError, match="검색식"):
+            search_code(client, "제1조 (목적)", repo="legalize-kr/legalize-kr")
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_non_422_http_errors_are_preserved(status) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(status))
+    with GitHubClient(token="test", token_source="flag", transport=transport) as client:
+        with pytest.raises(httpx.HTTPStatusError) as exc:
+            search_code(client, "민법", repo="legalize-kr/legalize-kr")
+    assert exc.value.response.status_code == status
 
 
 def test_github_total_count_is_capped_at_the_result_limit() -> None:

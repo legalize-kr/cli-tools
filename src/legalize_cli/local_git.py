@@ -436,12 +436,24 @@ class LocalGitClient(GitHubClient):
 
     def _object(self, repo: _LocalRepo, name: str) -> Optional[tuple[str, str, bytes]]:
         """Return ``(sha, type, content)`` of ``name``, or ``None`` if it is missing."""
-        out = self._git(repo, "cat-file", "--batch", stdin=name.encode("utf-8") + b"\n").stdout
+        query = name.encode("utf-8")
+        out = self._git(repo, "cat-file", "--batch", stdin=query + b"\n").stdout
+        if out == query + b" missing\n":
+            return None
         header, _, body = out.partition(b"\n")
         found = _BATCH_HEADER_RE.fullmatch(header)
-        if found is None:
-            return None
-        return found["sha"].decode("ascii"), found["type"].decode("ascii"), body[: int(found["size"])]
+        # Git can exit successfully after a short read. Only the last LF is framing.
+        if (
+            found is None
+            or not body.endswith(b"\n")
+            or found["size"] != str(len(body) - 1).encode("ascii")
+            or (_SHA_RE.fullmatch(name) and found["sha"] != query)
+        ):
+            raise LocalRepositoryError(
+                f"{repo.slug}: 로컬 git 객체 응답이 불완전하거나 잘못되었습니다. "
+                "`git fsck`로 저장소를 확인하세요."
+            )
+        return found["sha"].decode("ascii"), found["type"].decode("ascii"), body[:-1]
 
     def _is_listed(self, repo: _LocalRepo, commit: str, path: str) -> bool:
         """Whether ``commit`` lists ``path`` although ``cat-file`` could not read it.

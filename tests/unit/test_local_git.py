@@ -960,6 +960,36 @@ def test_search_fails_when_a_hit_cannot_be_identified(client, monkeypatch, answe
         search_code(client, "손해배상", repo=LAWS)
 
 
+@pytest.mark.parametrize("frame", [
+    b"",
+    b"wrong object missing\n",
+    b"a" * 40 + b" missing\nextra",
+    b"b" * 40 + b" blob 3\nabc\n",
+    b"a" * 40 + b" blob 0",
+    b"a" * 40 + b" blob 3\nab\n",
+    b"a" * 40 + b" blob 3\nabc",
+    b"a" * 40 + b" blob 3\nabc!",
+    b"a" * 40 + b" blob 3\nabc\nextra\n",
+])
+def test_malformed_single_object_is_not_a_missing_or_valid_blob(client, monkeypatch, frame) -> None:
+    def damaged_frame(command, **kwargs):
+        assert "--batch" in command
+        return subprocess.CompletedProcess(command, 0, stdout=frame, stderr=b"")
+
+    monkeypatch.setattr(local_git.subprocess, "run", damaged_frame)
+    with pytest.raises(LocalRepositoryError):
+        get_blob_raw(client, OWNER, LAWS_REPO, "a" * 40)
+
+
+def test_blob_framing_preserves_empty_and_multibyte_bodies(make_repo) -> None:
+    repo = make_repo(LAWS_REPO)
+    files = {"empty.md": "", "text.md": "한글\n\n", "no-lf.md": "한글"}
+    repo.commit(files, date="2020-01-01T12:00:00+09:00")
+    with _local(repo.path.parent) as client:
+        for path, text in files.items():
+            assert get_blob_raw(client, OWNER, LAWS_REPO, repo.blob(path)) == text.encode()
+
+
 # ---- request budget -------------------------------------------------------
 
 

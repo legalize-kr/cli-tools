@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import anyio
@@ -24,9 +25,10 @@ from legalize_cli.mcp.errors import error_result
 from legalize_cli.mcp.server import build_server
 from legalize_cli.services import context as context_module
 from legalize_cli.services.laws import list_laws
+from legalize_cli.services.limits import RequestBudget
 from legalize_cli.util.errors import LocalRepositoryError, RequestBudgetExceededError
 
-from ..conftest import LAW_PATH, ORDINANCE_PATH, ORDINANCE_TEXT, PRECEDENT_PATH, LocalRepos
+from ..conftest import LAW_PATH, ORDINANCE_PATH, ORDINANCE_TEXT, PRECEDENT_PATH, LocalRepos, law_text
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "schemas" / "mcp-v2"
 GITHUB = r"https://api\.github\.com"
@@ -166,6 +168,52 @@ def test_paths_cannot_leave_the_repository(local_root) -> None:
     assert "outside every repository" not in _text(missing)
 
 
+def test_intact_first_article_in_truncated_law_is_not_returned(
+    truncated_law, httpx_mock, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(context_module, "DEFAULT_CACHE_DIR", tmp_path / "cache")
+    result = _call("laws_article", {"law_name": "예시법", "article_no": "1", "date": "2021-04-01"})
+    assert _error(result)["code"] == "LOCAL_REPOSITORY_ERROR"
+    assert "새 규정" not in _text(result)
+    assert str(truncated_law.path) not in _text(result)
+    assert httpx_mock.get_requests() == []
+
+
+@pytest.mark.parametrize(("operation", "code"), [
+    ("rev-list", "LOCAL_REPOSITORY_ERROR"),
+    ("cat-file", "REQUEST_BUDGET_EXCEEDED"),
+])
+def test_timed_out_law_read_recovers_on_next_call(
+    local_root, make_repo, monkeypatch, operation, code
+) -> None:
+    repo = make_repo("legalize-kr")
+    head = repo.commit(
+        {LAW_PATH: law_text("2020-01-01", "2020-01-01", "정상")},
+        date="2020-01-01T12:00:00+09:00",
+    )
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(repo.path.parent))
+    now = [0.0]
+    monkeypatch.setattr(context_module, "RequestBudget", lambda: RequestBudget(clock=lambda: now[0]))
+    run = subprocess.run
+
+    def stall_once(command, **kwargs):
+        if operation in command and now[0] == 0 and LAW_PATH.encode() in kwargs["input"]:
+            now[0] += kwargs["timeout"] + 1
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(local_git.subprocess, "run", stall_once)
+
+    async def check() -> None:
+        args = {"law_name": "예시법", "article_no": "1", "semantic": "시행일자"}
+        async with Client(build_server()) as client:
+            assert _error(await client.call_tool("laws_article", args))["code"] == code
+            recovered = await client.call_tool("laws_article", args)
+            assert recovered.structured_content["source"]["ref"] == head
+
+    anyio.run(check)
+
+
 def test_shallow_clone_error_explains_the_fix_without_the_path(
     local_root, local_repos, tmp_path, monkeypatch
 ) -> None:
@@ -185,6 +233,77 @@ def test_shallow_clone_error_explains_the_fix_without_the_path(
     )
     # Listing needs no history, so the same clone still answers it.
     assert _call("laws_list", {}).is_error is False
+
+
+@pytest.mark.parametrize("strategy", ["auto", "code"])
+@pytest.mark.parametrize(("message", "code"), [
+    ("ERROR_TYPE_QUERY_PARSING_FATAL unable to parse query!", "SEARCH_QUERY_INVALID"),
+    ("Validation Failed", "SEARCH_REQUEST_REJECTED"),
+])
+def test_remote_rejection_returns_non_retryable_tool_error(
+    local_root, monkeypatch, httpx_mock, strategy, message, code
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    httpx_mock.add_response(status_code=422, json={"message": message + " private-data"})
+    result = _call("search", {"keyword": "제1조 (목적)", "scope": "ordinances", "strategy": strategy})
+    error = _error(result)
+    assert (error["code"], error["retryable"]) == (code, False)
+    assert "HTTP 422" in error["message"]
+    assert all(s not in _text(result) for s in ("test-token", "private-data", "제1조", "https://"))
+    jsonschema.validate(json.loads(_text(result)), json.loads((SCHEMAS / "error.json").read_text()))
+    [request] = httpx_mock.get_requests()
+    assert request.url.params["q"] == '"제1조 (목적)" repo:legalize-kr/ordinance-kr extension:md'
+
+
+@pytest.mark.parametrize("strategy", ["auto", "code"])
+@pytest.mark.parametrize("limit", [1, 100])
+def test_remote_rejection_keeps_local_and_remote_hits_before_and_after(
+    local_root, make_repo, monkeypatch, httpx_mock, strategy, limit
+) -> None:
+    repo = make_repo("precedent-kr")
+    repo.commit({PRECEDENT_PATH: "가상자산"}, date="2024-01-01T12:00:00+09:00")
+    monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(repo.path.parent))
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    hit = {"total_count": 1, "items": [{"name": "a.md", "path": "a.md", "sha": "a" * 40}]}
+    httpx_mock.add_response(json=hit)
+    httpx_mock.add_response(status_code=422, json={"message": "ERROR_TYPE_QUERY_PARSING_FATAL"})
+    httpx_mock.add_response(json=hit)
+    result = _call("search", {"keyword": "가상자산", "strategy": strategy, "limit": limit})
+    assert not result.is_error
+    data = result.structured_content
+    jsonschema.validate(data, json.loads((SCHEMAS / "search.json").read_text()))
+    assert not data["complete"] and data["truncated"] == (limit == 1)
+    assert [item["dataset"] for item in data["items"]] == ["laws", "precedents", "ordinances"][:limit]
+    assert [o["status"] for o in data["outcomes"]] == ["ok", "ok", "error", "ok"]
+    assert data["outcomes"][2] == {
+        "dataset": "admrules", "status": "error", "error_code": "SEARCH_QUERY_INVALID",
+        "actual_strategy": "none", "searched_fields": [], "total_matches": None, "has_more": False,
+    }
+    warnings = {w["code"] for w in data["warnings"]}
+    assert "PARTIAL_SEARCH" in warnings and "SEARCH_FALLBACK" not in warnings
+    assert [r.url.params["q"] for r in httpx_mock.get_requests()] == [
+        f'"가상자산" repo:legalize-kr/{name} extension:md'
+        for name in ("legalize-kr", "admrule-kr", "ordinance-kr")
+    ]
+
+
+@pytest.mark.parametrize("broken_clone", [False, True])
+def test_all_failed_search_prioritizes_local_error_then_first_rejection(
+    local_root, tmp_path, monkeypatch, httpx_mock, broken_clone
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    httpx_mock.add_response(status_code=401)
+    httpx_mock.add_response(status_code=422, json={"message": "ERROR_TYPE_QUERY_PARSING_FATAL"})
+    httpx_mock.add_response(status_code=422, text="unknown")
+    if broken_clone:
+        monkeypatch.setenv("LEGALIZE_LOCAL_ROOT", str(tmp_path))
+        (tmp_path / "ordinance-kr").mkdir()
+    else:
+        monkeypatch.delenv("LEGALIZE_LOCAL_ROOT")
+        httpx_mock.add_response(status_code=429)
+    error = _error(_call("search", {"keyword": "주택", "strategy": "code"}))
+    assert error["code"] == ("LOCAL_REPOSITORY_ERROR" if broken_clone else "SEARCH_QUERY_INVALID")
+    assert not error["retryable"]
 
 
 @pytest.mark.parametrize("strategy", ["auto", "code"])

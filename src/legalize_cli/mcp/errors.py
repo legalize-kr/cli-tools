@@ -7,7 +7,7 @@ import httpx
 from mcp.types import CallToolResult, TextContent
 
 from ..contracts.errors import ErrorDetail, ErrorResult
-from ..github.search_code import SearchIncompleteError
+from ..github.search_code import SearchIncompleteError, SearchRejectedError
 from ..util.errors import (
     AmbiguousMatchError,
     ArticleNotFoundError,
@@ -51,6 +51,8 @@ def error_result(exc: Exception) -> ErrorResult:
         code, message = "AUTH_REQUIRED", "이 검색에는 실행 환경에 설정된 GitHub token이 필요합니다."
     elif isinstance(exc, RateLimitError):
         code, message, retryable = "RATE_LIMITED", "GitHub 요청 제한에 도달했습니다. 나중에 다시 시도하세요.", True
+    elif isinstance(exc, SearchRejectedError):
+        code, message = exc.code, str(exc)
     elif isinstance(exc, SearchIncompleteError):
         code, message, retryable = "SEARCH_INCOMPLETE", "GitHub 본문 검색이 불완전했습니다. 질의를 좁히거나 tree 검색을 사용하세요.", True
     elif isinstance(exc, ForcePushError):
