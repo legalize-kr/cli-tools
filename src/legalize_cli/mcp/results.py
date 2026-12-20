@@ -5,9 +5,9 @@ import json
 from pydantic import BaseModel
 from mcp.types import CallToolResult, TextContent
 
+from ..services.limits import MAX_CANONICAL_BYTES
 from ..util.errors import ResponseTooLargeError
 
-MAX_CANONICAL_BYTES = 256 * 1024
 MAX_TOOL_RESULT_BYTES = 1024 * 1024
 
 

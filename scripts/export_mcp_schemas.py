@@ -10,7 +10,10 @@ from legalize_cli.contracts.documents import (
     OrdinanceDocumentResult, OrdinanceListResult,
 )
 from legalize_cli.contracts.errors import ErrorResult
-from legalize_cli.contracts.laws import LawArticleResult, LawDiffResult, LawListResult, LawResult
+from legalize_cli.contracts.laws import (
+    LawArticleResult, LawDiffResult, LawListResult, LawResult,
+    LawSearchResult, LawSupplementResult, LawSupplementsResult,
+)
 from legalize_cli.contracts.precedents import PrecedentDocumentResult, PrecedentListResult
 from legalize_cli.contracts.search import SearchResult
 
@@ -22,6 +25,9 @@ MODELS = {
     "laws_diff.json": LawDiffResult,
     "laws_get.json": LawResult,
     "laws_list.json": LawListResult,
+    "laws_search.json": LawSearchResult,
+    "laws_supplements.json": LawSupplementsResult,
+    "laws_supplement.json": LawSupplementResult,
     "ordinances_get.json": OrdinanceDocumentResult,
     "ordinances_list.json": OrdinanceListResult,
     "precedents_get.json": PrecedentDocumentResult,

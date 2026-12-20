@@ -6,6 +6,8 @@ from typing import Callable
 
 from ..util.errors import RequestBudgetExceededError
 
+MAX_CANONICAL_BYTES = 256 * 1024
+
 
 @dataclass
 class RequestBudget:

@@ -113,6 +113,46 @@ class LawArticleRequest(LawGetRequest):
         return _clean(value, max_length=40, label="article_no")
 
 
+Cursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:[1-9][0-9]{0,9}$")]
+BlockId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+SupplementNo = Annotated[str, Field(pattern=r"^[0-9]{1,40}$")]
+Limit = Annotated[StrictInt, Field(ge=1, le=100)]
+
+
+class LawSupplementsRequest(LawGetRequest):
+    supplement_date: Optional[DateString] = None
+    supplement_no: Optional[SupplementNo] = None
+    limit: Limit = 30
+    cursor: Optional[Cursor] = None
+
+    @field_validator("supplement_date")
+    @classmethod
+    def validate_supplement_date(cls, value: Optional[str]) -> Optional[str]:
+        return _date(value)
+
+
+class LawSupplementRequest(LawSupplementsRequest):
+    block_id: Optional[BlockId] = None
+    article_no: Optional[ArticleQuery] = None
+
+    @field_validator("article_no")
+    @classmethod
+    def validate_article_no(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else _clean(value, max_length=40, label="article_no")
+
+
+class LawSearchRequest(LawGetRequest):
+    keyword: LawName
+    match: Literal["literal", "article_no"] = "literal"
+    limit: Limit = 30
+    cursor: Optional[Cursor] = None
+
+    @field_validator("keyword")
+    @classmethod
+    def validate_keyword(cls, value: str) -> str:
+        return _clean(value, max_length=200, label="keyword")
+
+
 class LawDiffRequest(RequestModel):
     law_name: LawName
     date_a: DateString
@@ -236,6 +276,9 @@ REQUEST_MODELS = {
     "laws_list": LawListRequest,
     "laws_get": LawGetRequest,
     "laws_article": LawArticleRequest,
+    "laws_supplements": LawSupplementsRequest,
+    "laws_supplement": LawSupplementRequest,
+    "laws_search": LawSearchRequest,
     "laws_diff": LawDiffRequest,
     "precedents_list": PrecedentListRequest,
     "precedents_get": PrecedentGetRequest,

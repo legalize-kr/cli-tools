@@ -22,6 +22,7 @@ from .commands.list_precedents import precedents_app
 from .commands import precedent as _precedent_cmd  # noqa: F401
 from .commands import asof_cmd as _asof_cmd  # noqa: F401
 from .commands import article as _article_cmd  # noqa: F401
+from .commands import law_sections as _law_sections_cmd  # noqa: F401
 from .commands import diff as _diff_cmd  # noqa: F401
 from .commands import search_cmd as _search_cmd
 from .commands.cache_cmd import cache_app

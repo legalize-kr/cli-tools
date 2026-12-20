@@ -35,6 +35,7 @@ def test_mcp_tools_and_contract_metadata() -> None:
             listed = await client.list_tools()
             expected = {
                 "laws_list", "laws_get", "laws_article", "laws_diff", "search",
+                "laws_supplements", "laws_supplement", "laws_search",
                 "precedents_list", "precedents_get", "admrules_list", "admrules_get",
                 "ordinances_list", "ordinances_get",
             }

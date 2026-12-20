@@ -16,14 +16,14 @@ pipx install legalize-cli
 pip install legalize-cli
 
 # 설치 없이 바로 실행
-uvx --from 'legalize-cli==0.6.1' legalize laws list --json
+uvx --from 'legalize-cli==0.7.0' legalize laws list --json
 ```
 
 MCP 서버까지 사용하려면 `mcp` extra가 필요합니다.
 
 ```bash
 # 설치 없이 MCP 서버 실행
-uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.7.0' legalize-mcp
 
 # 또는 한 번 설치해 계속 사용
 pipx install 'legalize-cli[mcp]'
@@ -411,14 +411,14 @@ Claude Desktop, Cursor 등 MCP 지원 클라이언트에 legalize-kr을 tool로 
 
 `legalize-mcp`는 로컬 stdio MCP 서버입니다. Claude Desktop, Claude Code, Cursor, Gemini CLI 같은 호스트 앱이 이 명령을 실행하고 표준입출력으로 통신합니다.
 
-0.6.1의 로컬 MCP는 응답 `schema_version: "2.0"`이고 CLI의
+0.7.0의 로컬 MCP는 응답 `schema_version: "2.0"`이고 CLI의
 `--json`은 기존 `schema_version: "1.0"`을 유지합니다. 고정 버전은
-`legalize-cli[mcp]==0.6.1`으로 설치합니다.
+`legalize-cli[mcp]==0.7.0`으로 설치합니다.
 
 원격 MCP는 [Legalize-KR Sites 플러그인](https://chatgpt.legalize.kr)입니다.
 사이트에서 안내하는 플러그인을 설치하고 호스트 앱에서 OAuth로 계정을 연결합니다.
 Sites가 제공하는 연결 정보를 사용하며 로컬 stdio 설치는 필요하지 않습니다.
-원격 MCP도 같은 11개 도구와 MCP 응답 2.0을 제공합니다.
+로컬 stdio MCP는 14개 도구를, 원격 Sites는 11개 도구를 제공합니다. 두 환경 모두 MCP 응답 2.0을 사용합니다.
 개인 GitHub 키는 [개인 키 등록 페이지](https://chatgpt.legalize.kr/settings)에서 선택적으로 등록합니다.
 등록한 키는 해당 사용자의 요청에만 사용하며 다른 사용자와 공유하지 않습니다.
 개인 키가 없으면 조회 한도에 걸릴 수 있습니다. GitHub 인증이 없는 경우
@@ -428,7 +428,7 @@ Sites가 제공하는 연결 정보를 사용하며 로컬 stdio 설치는 필�
 
 ```bash
 # 별도 설치 없이 실행
-uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.7.0' legalize-mcp
 
 # 격리 환경에 한 번 설치
 pipx install 'legalize-cli[mcp]'
@@ -444,6 +444,9 @@ pip install 'legalize-cli[mcp]'
 | `laws_list` | 법령 목록 조회 (카테고리·페이지 필터) |
 | `laws_get` | 법령 전문 조회 (공포일자 또는 시행일자 기준) |
 | `laws_article` | 특정 조문 조회 (제839조 등, 공포일자 또는 시행일자 기준) |
+| `laws_supplements` | 부칙 목록과 공포일자·공포번호별 후보 조회 (로컬 stdio 전용) |
+| `laws_supplement` | 선택한 부칙 전문 또는 부칙 조문 조회 (로컬 stdio 전용) |
+| `laws_search` | 법령 한 판본의 본문과 부칙에서 일치 위치 검색 (로컬 stdio 전용) |
 | `laws_diff` | 같은 법령의 두 시점 Markdown 구조 비교 (`article`, `unified`) |
 | `search` | 법령·판례·행정규칙·자치법규 키워드 검색 |
 | `precedents_list` | 판례 목록 조회 (법원·사건종류 필터) |
@@ -480,7 +483,7 @@ commit·GitHub URL·확인된 공식 원문 URL이 구분됩니다. `warnings[]`
   넘었다는 뜻입니다. 개별 `has_more`가 모두 `false`여도 합친 결과가 전체 `limit`을 넘으면
   `truncated=true`입니다.
 
-0.6.1의 로컬 stdio 서버는 GitHub 코드 검색의 HTTP 422 응답을 두 가지로 구분합니다.
+0.7.0의 로컬 stdio 서버는 GitHub 코드 검색의 HTTP 422 응답을 두 가지로 구분합니다.
 GitHub가 검색식 해석 오류를 명시하면 `SEARCH_QUERY_INVALID`, 그 밖에는
 `SEARCH_REQUEST_REJECTED`로 알립니다.
 두 경우 모두 해당 요청을 재시도하거나 경로 검색으로 바꾸지 않습니다. `auto`와 `code`는
@@ -516,7 +519,7 @@ CLI 1.0 소비자는 기존 평평한 `semantic`, `requested_date`,
   "mcpServers": {
     "legalize-kr": {
       "command": "uvx",
-      "args": ["--from", "legalize-cli[mcp]==0.6.1", "legalize-mcp"]
+      "args": ["--from", "legalize-cli[mcp]==0.7.0", "legalize-mcp"]
     }
   }
 }
@@ -557,7 +560,7 @@ CLI 1.0 소비자는 기존 평평한 `semantic`, `requested_date`,
     "legalize-kr": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "legalize-cli[mcp]==0.6.1", "legalize-mcp"]
+      "args": ["--from", "legalize-cli[mcp]==0.7.0", "legalize-mcp"]
     }
   }
 }
@@ -573,7 +576,7 @@ legalize mcp serve
 legalize-mcp
 
 # 설치 없이 실행 확인
-uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.7.0' legalize-mcp
 ```
 
 ### 사용 예시 (Claude에서)
@@ -623,6 +626,35 @@ GitHub CLI가 없다면 직접 발급합니다:
 `laws get`, `laws article`, MCP `laws_get`, MCP `laws_article`의
 `file_effective_date_only: true`는 이 한계를 명시합니다. 1970년 이전 공포본은 Git 날짜가 1970-01-01로 보정되어 있으므로,
 해당 날짜 조회에서는 frontmatter의 실제 공포일자 또는 시행일자를 사용합니다.
+
+### 부칙 조회와 법령 내 조문 검색
+
+0.7.0부터 CLI와 로컬 stdio MCP에서 사용할 수 있습니다. 원격 Sites에는 아직 제공되지 않습니다.
+GitHub 모드와 로컬 Git 모드 모두
+법령명 또는 목록에서 선택한 전체 경로를 받습니다. `--date`와 `--semantic`으로
+먼저 법령 파일의 판본을 선택합니다. `--supplement-date`는 그 파일 안의 부칙 공포일자입니다.
+
+```bash
+legalize laws supplements 소득세법 --supplement-date 2025-12-23 --json
+legalize laws supplement 소득세법 --supplement-date 2025-12-23 --supplement-no 21221 --article-no 제1조 --json
+legalize laws search 'kr/근로기준법/법률(법률).md' 제43조 --match article_no --json
+```
+
+- `laws_supplements`는 `supplement_date`(YYYY-MM-DD)와 `supplement_no`(숫자 문자열)를
+  각각 또는 함께 받습니다. `items`에서 머리글, 타법개정 법령명, 첫 줄 미리보기와 `block_id`를 확인합니다.
+- `laws_supplement`에 `block_id`(CLI `--block-id`) 또는 공포일자와 공포번호를 전달합니다.
+  한 조건만 주거나 두 조건이 모두 겹치면 `content`는 null이고 `candidates`가 반환됩니다.
+  선택한 ID만 사용해 다시 호출하세요. `article_no`를 생략하면 조 번호가 없는 부칙도 읽을 수 있습니다.
+  부칙 조문은 원문에서 제목이 있는 줄을 기준으로 나누므로 생략·인용 등 경계가 불분명하면 전문을 대조하세요.
+- `laws_search`의 기본 `match="literal"`은 YAML을 제외한 Markdown에서 한 줄씩 문자열을 찾습니다.
+  `match="article_no"`로 제43조를 찾으면 제43조제2항은 포함하고 제43조의3은 제외합니다.
+  본문과 부칙을 `section`으로 구분하고 일치할 때마다 원본 파일의 1부터 시작하는 행·열과 발췌를 반환합니다.
+  `article_no`는 일치한 곳을 **포함하는 조문**입니다. 부칙이면 `block_id`로 이어서 조회하세요.
+  인용 대상이나 적용 여부는 자동으로 판단하지 않습니다.
+- 목록·후보·검색은 `limit`(기본 30, 최대 100)으로 건수를 제한합니다. `next_cursor`가 있으면
+  같은 인수에 `cursor`(CLI `--cursor`)를 추가해 이어서 읽습니다. 큰 부칙은 마지막 페이지까지
+  `content`를 구분자 없이 이어 붙이세요. 판본이 바뀌면 목록 또는 검색부터 다시 시작합니다.
+  CLI JSON은 `path`, `resolved_commit_sha`를, MCP는 `source.path`, `source.ref`를 확인하세요.
 
 ### `laws list` — 법령 목록 조회
 
@@ -824,7 +856,7 @@ unset LEGALIZE_LOCAL_ROOT
 legalize laws get 민법 --json
 ```
 
-아래 오프라인 예시는 [로컬 저장소 모드](#로컬-저장소-모드-github-api-없이-조회)를 지원하는 0.6.1 기준입니다.
+아래 오프라인 예시는 [로컬 저장소 모드](#로컬-저장소-모드-github-api-없이-조회)를 지원하는 0.7.0 기준입니다.
 **PyPI 0.5.3에서는 `--offline`으로 네트워크 요청을 막을 수 없습니다.**
 
 **디스크 캐시만 사용하는 경우**에는 온라인에서 목록을 한 번 조회한 뒤 같은 캐시 디렉터리에서
@@ -879,7 +911,7 @@ legalize ordinances get "서울특별시 테스트 조례" --type 조례 --juris
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   run: |
-    uvx --from 'legalize-cli==0.6.1' legalize laws get 개인정보보호법 --json > current-law.json
+    uvx --from 'legalize-cli==0.7.0' legalize laws get 개인정보보호법 --json > current-law.json
 ```
 
 ### 예시 12: 경로 검색을 위한 캐시 준비
@@ -952,7 +984,7 @@ GitHub가 ETag를 반환해야 저장되며, 본문 파일 수정 시각부터 *
 **"legalize-mcp: command not found"**
 ```bash
 # 설치 없이 실행할 수 있는지 먼저 확인
-uvx --from 'legalize-cli[mcp]==0.6.1' legalize-mcp
+uvx --from 'legalize-cli[mcp]==0.7.0' legalize-mcp
 
 # 계속 사용할 환경이라면 설치
 pipx install 'legalize-cli[mcp]'

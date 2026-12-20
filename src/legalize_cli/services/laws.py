@@ -106,6 +106,11 @@ def get_law(context: ServiceContext, request: LawGetRequest) -> LoadedLaw:
 
 
 def load_law_article(context: ServiceContext, request: LawArticleRequest) -> tuple[LawArticleResult, object]:
+    if request.article_no.startswith("부칙"):
+        raise InputValidationError(
+            "laws_supplements로 공포일자와 공포번호를 확인하고 "
+            "laws_supplement에 block_id와 article_no를 지정하세요."
+        )
     try:
         query = parse_article_query(request.article_no)
     except Exception as exc:

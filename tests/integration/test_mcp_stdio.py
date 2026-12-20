@@ -27,7 +27,7 @@ def test_fixture_subprocess_uses_stdio_protocol() -> None:
         )
         async with Client(params) as client:
             listed = await client.list_tools()
-            assert len(listed.tools) == 11
+            assert len(listed.tools) == 14
             result = await client.call_tool("laws_list", {})
             assert not result.is_error
             assert json.loads(result.content[0].text) == result.structured_content
@@ -56,6 +56,12 @@ def test_default_server_reads_local_clones_over_stdio(local_repos: LocalRepos, t
             article = await client.call_tool("laws_article", {"law_name": "예시법", "article_no": "1"})
             assert not article.is_error, article.content
             assert article.structured_content["source"]["ref"] == local_repos.law_v2
+            hits = await client.call_tool("laws_search", {"law_name": "예시법", "keyword": "손해배상"})
+            assert hits.structured_content["items"][0]["article_no"] == "제2조"
+            listing = await client.call_tool("laws_supplements", {"law_name": "예시법"})
+            assert listing.structured_content["items"] == []
+            missing = await client.call_tool("laws_supplement", {"law_name": "예시법", "supplement_no": "1"})
+            assert missing.is_error and json.loads(missing.content[0].text)["error"]["code"] == "NOT_FOUND"
             found = await client.call_tool("search", {"keyword": "가상자산사업자", "scope": "precedents"})
             assert [item["path"] for item in found.structured_content["items"]] == [PRECEDENT_PATH]
     anyio.run(run)

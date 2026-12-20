@@ -106,6 +106,15 @@ def _find_article_headings(lines: List[str]) -> List[_Hit]:
     return hits
 
 
+def article_spans(lines: list[str]):
+    """Yield half-open main article ranges using the lookup heading rules."""
+    hits = _find_article_headings(lines)
+    for index, hit in enumerate(hits):
+        end = _find_block_end(lines, hit.line_index, hit.depth, hits, index)
+        number = f"제{hit.jo}조" + (f"의{hit.ui}" if hit.ui else "")
+        yield hit.line_index, end, number
+
+
 def _determine_article_level(hits: List[_Hit]) -> int:
     depths = Counter(h.depth for h in hits)
     return depths.most_common(1)[0][0]
@@ -208,4 +217,4 @@ def _parent_structure(lines: List[str], start: int, article_level: int) -> List[
     return [text for _depth, text in chain]
 
 
-__all__ = ["parse_articles"]
+__all__ = ["article_spans", "parse_articles"]

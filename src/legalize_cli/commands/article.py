@@ -10,11 +10,9 @@ import typer
 
 from ..contracts.requests import LawArticleRequest
 from ..laws.asof import Semantic
-from ..laws.model import ArticleNo
 from ..services.context import ServiceContext
 from ..services.dates import parse_date_or_today
 from ..services.laws import load_law_article
-from ..util.article_parse import parse_article_query
 from ..util.cli_common import (
     build_global_opts,
     emit_json,
@@ -43,7 +41,8 @@ def article_cmd(
         raise typer.BadParameter("--semantic must be 공포일자 or 시행일자")
 
     target = _parse_date(the_date)
-    query: ArticleNo = parse_article_query(article_no)
+    if article_no.strip().startswith("부칙"):
+        raise typer.BadParameter("laws supplements로 부칙을 찾은 뒤 laws supplement --block-id와 --article-no를 사용하세요.")
 
     opts = build_global_opts(token, no_cache, cache_dir, offline, json_output)
     client, cache = make_client(opts)
